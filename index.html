@@ -2503,6 +2503,12 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 #login-banner span { flex:1; min-width:0; }
 #login-banner .lb-go { flex-shrink:0; height:30px; padding:0 12px; border:none; border-radius:15px; background:#111; color:#fff; font-size:13px; font-weight:600; font-family:inherit; cursor:pointer; }
 #login-banner .lb-x { flex-shrink:0; width:28px; height:28px; border:none; background:none; color:#8b95a1; font-size:13px; cursor:pointer; }
+.pw-card { padding:16px; }
+.pw-hd { display:flex; align-items:baseline; gap:8px; margin-bottom:8px; } .pw-hd b { font-size:18px; } .pw-hd small { color:#8b95a1; font-size:13px; }
+.pw-row { display:flex; align-items:center; gap:12px; padding:11px 2px; border-top:1px solid #f2f3f5; font-size:14px; }
+.pw-row b { width:26px; height:26px; border-radius:8px; background:#fff3e8; color:#e8731a; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
+.pw-row span { flex:1; color:#6b7684; } .pw-row em { font-style:normal; font-weight:700; color:#111; font-variant-numeric:tabular-nums; }
+.pw-row.open b { background:#f2f4f6; color:#b0b8c1; } .pw-row.open em { color:#b0b8c1; }
 .pv-ztabs { position:relative; display:flex; gap:6px; overflow-x:auto; padding:2px 0 10px; scrollbar-width:none; }
 .pv-ztabs::-webkit-scrollbar { display:none; }
 .pv-ztabs button { flex-shrink:0; height:34px; padding:0 14px; border-radius:17px; border:1px solid #e5e8eb; background:#fff; font-size:13.5px; font-weight:500; color:#4e5968; font-family:inherit; cursor:pointer; white-space:nowrap; }
@@ -17229,62 +17235,81 @@ async function _specSave() {
   } catch (e) { console.error('[specSync]', e.code, e.message); showToastMessage('⚠️ 제품 정보 동기화 실패'); }
 }
 function _ivFpModeHtml(k) { return `<div class="pv-mode"><button class="${k === 'plan' ? 'on' : ''}" onclick="event.stopPropagation();_ivFpSub('plan')">평면</button><button class="${k === 'pdf' ? 'on' : ''}" onclick="event.stopPropagation();_ivFpSub('pdf')">PDF</button><button class="${k === '3d' ? 'on' : ''}" onclick="event.stopPropagation();_ivFpSub('3d')">3D</button></div><button class="pv-ov-dd pv-ov-ver" onclick="event.stopPropagation();_fpvOpen()" aria-label="버전 확인"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></button>`; }
+// ===== 평면도 = 벽 치수 도면 (2026-11-28 개편) =====
+// 구역 면적·자재 카드 대신, 모든 방의 벽 안쪽 실제 길이(mm)를 도면처럼 표시. 방을 누르면 그 방 벽 목록(A·B·C…).
+// 정자동 프로젝트: SketchUp 3D 모델에서 뽑은 벽 안쪽 면 데이터 / 그 외: 구역 축선 기준(실측 입력으로 보정 예정)
+let _planWalls = null, _planWallsLoading = false;
+function _planRooms(pm) {
+  if (pm.name === PLAN_DEFAULT.name) {
+    if (_planWalls) return { rooms: _planWalls.rooms, src: _planWalls.source, exact: true };
+    if (!_planWallsLoading) {
+      _planWallsLoading = true;
+      fetch(_assetUrl('assets/models/jeongja-woosung.walls.json')).then(r => r.json()).then(j => { _planWalls = j; _planWallsLoading = false; try { _renderPlanView(true); } catch (e) {} })
+        .catch(() => { _planWallsLoading = false; });
+    }
+  }
+  return { rooms: (pm.zones || []).map(z => ({ id: z.id, name: z.name, poly: z.poly, open: z.poly.map(() => false) })), src: '도면 축선(벽 중심선) 기준', exact: false };
+}
+function _wallLens(poly) { return poly.map((p, i) => { const q = poly[(i + 1) % poly.length]; return Math.round(Math.hypot(q[0] - p[0], q[1] - p[1])); }); }
+const _WALL_ABC = 'ABCDEFGHIJKL';
+function _planWallSvg(rooms, sel) {
+  const xs = rooms.flatMap(r => r.poly.map(p => p[0])), ys = rooms.flatMap(r => r.poly.map(p => p[1]));
+  const x0 = Math.min(...xs) - 450, y0 = Math.min(...ys) - 450, W = Math.max(...xs) - x0 + 450, H = Math.max(...ys) - y0 + 450;
+  let s = `<svg viewBox="${x0} ${y0} ${W} ${H}" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block;font-family:inherit;">`;
+  let walls = '', labels = '', fills = '';
+  rooms.forEach(r => {
+    const P = r.poly, n = P.length, cx = P.reduce((a, p) => a + p[0], 0) / n, cy = P.reduce((a, p) => a + p[1], 0) / n, on = r.id === sel, L = _wallLens(P);
+    fills += `<polygon data-zone="${r.id}" points="${P.map(p => p.join(',')).join(' ')}" fill="${on ? '#fff3e8' : '#fafafa'}" style="cursor:pointer"/>`;
+    P.forEach((p, i) => {
+      const q = P[(i + 1) % n], open = r.open && r.open[i];
+      walls += `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${open ? '#c9cdd2' : (on ? '#e8731a' : '#222')}" stroke-width="${open ? 18 : (on ? 70 : 55)}" ${open ? 'stroke-dasharray="80 70"' : ''} stroke-linecap="square" pointer-events="none"/>`;
+      if (open || L[i] < 250) return;
+      const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, vert = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]);
+      let nx = vert ? (cx > mx ? 1 : -1) : 0, ny = vert ? 0 : (cy > my ? 1 : -1);
+      const off = on ? 230 : 190, lx = mx + nx * off, ly = my + ny * off, fs = on ? 175 : (L[i] < 900 ? 110 : 140);
+      const txt = (on ? _WALL_ABC[i] + ' ' : '') + L[i].toLocaleString();
+      labels += `<text x="${lx}" y="${ly}" text-anchor="middle" dominant-baseline="middle" font-size="${fs}" font-weight="${on ? 800 : 600}" fill="${on ? '#e8731a' : '#333'}" stroke="#fff" stroke-width="${fs * .22}" paint-order="stroke" pointer-events="none"${vert ? ` transform="rotate(-90 ${lx} ${ly})"` : ''}>${txt}</text>`;
+    });
+    const minW = Math.min(...L.filter((v, i) => !(r.open && r.open[i])));
+    if (minW > 900) labels += `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle" font-size="${on ? 190 : 150}" font-weight="700" fill="${on ? '#111' : '#9aa0a6'}" pointer-events="none">${esc(r.name)}</text>`;
+  });
+  return s + fills + walls + labels + '</svg>';
+}
 function _renderPlanView(keepScroll) {
   const ov = document.getElementById('plan-view'), pm = _planGet(getProject()); if (!ov || !pm) return;
-  const rightScroll = keepScroll ? (ov.querySelector('.pv-right') || {}).scrollTop : 0, bodyScroll = keepScroll ? (ov.querySelector('.pv-body') || {}).scrollTop : 0;
-  const z = pm.zones.find(x => x.id === _planSel) || pm.zones[0], st = _planZoneStats(pm, z);
-  // 3D가 왼쪽 칸에 들어가 있으면 다시 그리지 않음 (iframe이 사라짐) — 제품 카드만 갱신
-  // 3D·PDF를 보고 있으면 왼쪽(iframe·PDF)은 그대로 두고 오른쪽 구역 정보만 다시 그림
+  const bodyScroll = keepScroll ? (ov.querySelector('.pv-body') || {}).scrollTop : 0;
+  const { rooms, src, exact } = _planRooms(pm);
+  if (!_planSel || !rooms.find(r => r.id === _planSel)) _planSel = rooms[0]?.id;
+  const r = rooms.find(x => x.id === _planSel) || rooms[0];
   const _onlyRight = !!ov.querySelector('.pv-left #iv-fp-3d-wrap, .pv-left #iv-fp-pdf-wrap') && !!ov.querySelector('.pv-right');
-  const total = pm.zones.reduce((a, q) => a + _planArea(q.poly), 0);
-  const row = (k, v) => `<div class="pv-row"><span>${k}</span><span>${v}</span></div>`;
-  const doors = (pm.doors || []).filter(d => d.zone === z.id);
-  const ptRows = Object.keys(PLAN_PT).filter(t => st.counts[t]).map(t => `<span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px;white-space:nowrap;"><i style="width:8px;height:8px;border-radius:50%;background:${PLAN_PT[t].c};display:inline-block;"></i>${PLAN_PT[t].l} ${st.counts[t]}</span>`).join('') || '—';
-  const lightRows = (Object.entries(z.light || {}).map(([k, v]) => `${esc(k)} ${v}`).join('<br>') + (z.fan ? `<br>씰링팬 ${z.fan}` : '')) || '—';
-  const layers = pm.layers || [], hasImg = layers.length && pm.imgBox;
-  { const _vb = _planVB(pm, hasImg); ov.style.setProperty('--pv-ar', _vb[2] + '/' + _vb[3]); }
+  const xs = rooms.flatMap(q => q.poly.map(p => p[0])), ys = rooms.flatMap(q => q.poly.map(p => p[1]));
+  ov.style.setProperty('--pv-ar', (Math.max(...xs) - Math.min(...xs) + 900) + '/' + (Math.max(...ys) - Math.min(...ys) + 900));
+  const L = r ? _wallLens(r.poly) : [];
+  const wallList = r ? r.poly.map((p, i) => {
+    const q = r.poly[(i + 1) % r.poly.length], vert = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]), open = r.open && r.open[i];
+    return `<div class="pw-row${open ? ' open' : ''}"><b>${_WALL_ABC[i]}</b><span>${vert ? '세로 벽' : '가로 벽'}${open ? ' · 벽 없음(트임)' : ''}</span><em>${open ? '—' : L[i].toLocaleString() + ' mm'}</em></div>`;
+  }).join('') : '';
   const _html = `
   <div class="pv-hd">
     <button class="back-btn pv-back" onclick="_closePlanView()" aria-label="뒤로"><svg class="icon" width="22" height="22" style="stroke-width:2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-chevron-left"/></svg></button>
-    <div style="flex:1;min-width:0;"><div style="font-size:17px;font-weight:700;">도면 정보</div><div style="font-size:12px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(pm.name)} · ${pm.width.toLocaleString()}×${pm.height.toLocaleString()}mm · ${total.toFixed(1)}㎡</div></div>
+    <div style="flex:1;min-width:0;"><div style="font-size:17px;font-weight:700;">벽 치수 도면</div><div style="font-size:12px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(pm.name)}</div></div>
   </div>
   <div class="pv-body">
     <div class="pv-left">
-      <div class="pv-dds pv-dds-top"><button class="pv-dd" onclick="_planPick('zone')"><small>구역</small><b>${esc(z.name)}</b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>${hasImg ? `<button class="pv-dd" onclick="_planPick('layer')"><small>도면</small><b>${esc((layers.find(l => l.id === _planLayer) || {}).label || '구역도')}</b><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>` : ''}</div>
-      <div class="pv-chips">${Object.keys(PLAN_PT).map(t => `<button class="pv-chip" onclick="_planTogglePt('${t}')" style="${_planPtFilter[t] ? `background:${PLAN_PT[t].c};border-color:${PLAN_PT[t].c};color:#fff;` : ''}">${PLAN_PT[t].l}</button>`).join('')}</div>
-      <div class="pv-stage">${ov.classList.contains('pv-inline') ? `<div class="pv-ov" onpointerdown="event.stopPropagation()">${_ivFpModeHtml('plan')}${hasImg ? `<button class="pv-ov-dd" onclick="_planPick('layer')">${esc((layers.find(l => l.id === _planLayer) || {}).label || '구역도')}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></button>` : ''}</div>` : ''}${ov.classList.contains('pv-inline') ? `<div class="pv-pts" onpointerdown="event.stopPropagation()">${Object.keys(PLAN_PT).map(t => `<button onclick="_planTogglePt('${t}')" aria-label="${PLAN_PT[t].l}" title="${PLAN_PT[t].l}" style="${_planPtFilter[t] ? `background:${PLAN_PT[t].c};color:#fff;` : `color:#333333;`}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${PLAN_PT_ICON[t]}</svg></button>`).join('')}</div>` : ''}<div class="pv-inner">${_planSvg(pm, { points: true, click: true, sel: z.id, ptFilter: _planPtFilter, layer: hasImg ? _planLayer : '', objs: _planObjsFor(pm), objSel: _planObjSel })}</div>${_planObjInfo()}
+      <div class="pv-stage">${ov.classList.contains('pv-inline') ? `<div class="pv-ov" onpointerdown="event.stopPropagation()">${_ivFpModeHtml('plan')}</div>` : ''}<div class="pv-inner">${_planWallSvg(rooms, r && r.id)}</div>
         <div class="pv-zoom"><button onclick="_planZoomBy(1.4)" aria-label="확대">＋</button><button onclick="_planZoomBy(1/1.4)" aria-label="축소">－</button><button onclick="_planZoomReset()" aria-label="원래 크기" style="font-size:13px;">1:1</button></div>
       </div>
-      <div style="font-size:12px;color:#999;">구역을 탭하면 정보가 바뀌어요 · 두 손가락으로 확대</div>
+      <div style="font-size:12px;color:#999;">방을 누르면 그 방의 벽 치수가 A·B·C 순서로 나와요 · 두 손가락으로 확대</div>
     </div>
     <div class="pv-right">
-      <div class="pv-ztabs">${pm.zones.map(q => `<button class="${q.id === z.id ? 'on' : ''}" onclick="_planObjSel=null;_planSelect('${q.id}')">${esc(q.name)}</button>`).join('')}</div>
-      <div class="pv-card">
-        <div style="font-size:19px;font-weight:700;margin-bottom:10px;">${esc(z.name)}${z.alias ? `<span style="font-size:13px;color:#888;font-weight:500;margin-left:6px;">${esc(z.alias)}</span>` : ''}</div>
-        <div class="pv-kpi"><div><small>바닥 면적</small><b>${st.area.toFixed(1)}㎡</b><small>${(st.area / 3.3058).toFixed(1)}평</small></div><div><small>크기</small><b>${(st.w / 1000).toFixed(1)}×${(st.h / 1000).toFixed(1)}</b><small>m</small></div><div><small>둘레</small><b>${st.perim.toFixed(1)}m</b><small>벽 ${st.wall.toFixed(1)}㎡</small></div></div>
-        ${row('치수', `${st.w.toLocaleString()} × ${st.h.toLocaleString()}mm`)}${row('천장고', ((z.ceiling || pm.ceiling) / 1000) + 'm')}${row('바닥 마감', esc(z.floor || '—'))}${row('전기', ptRows)}${row('조명', lightRows)}${row('문', doors.length ? doors.map(d => `${esc(d.type)} ${esc(d.size)}<br><span style="color:#999;font-size:12px;">${esc(d.spec || '')}</span>`).join('<br>') : '—')}
-      </div>
-      ${ov.classList.contains('pv-inline') ? _planSpecHtml(z) : ''}
-      <div class="pv-card pv-sumtbl" style="padding:4px 0;overflow-x:auto;">
-        <table>
-          <tr style="color:#888;"><th style="font-weight:500;">구역</th><th style="font-weight:500;">면적㎡</th><th style="font-weight:500;">둘레m</th><th style="font-weight:500;">콘센트</th><th style="font-weight:500;">조명</th><th style="font-weight:500;padding-right:14px;">스위치</th></tr>
-          ${pm.zones.map(q => { const s = _planZoneStats(pm, q); return `<tr onclick="_planSelect('${q.id}')" style="cursor:pointer;border-top:1px solid #f2f2f2;${q.id === z.id ? 'background:#fff6ee;font-weight:600;' : ''}"><td>${esc(q.name)}</td><td>${s.area.toFixed(1)}</td><td>${s.perim.toFixed(1)}</td><td>${(s.counts.outlet || 0) + (s.counts.wet || 0)}</td><td>${s.lights}</td><td style="padding-right:14px;">${s.counts.sw || 0}</td></tr>`; }).join('')}
-          <tr style="border-top:2px solid #eee;font-weight:700;"><td>합계</td><td>${total.toFixed(1)}</td><td></td><td>${(pm.points || []).filter(p => p.t === 'outlet' || p.t === 'wet').length}</td><td>${pm.zones.reduce((a, q) => a + _planZoneStats(pm, q).lights, 0)}</td><td style="padding-right:14px;">${(pm.points || []).filter(p => p.t === 'sw').length}</td></tr>
-        </table>
-      </div>
-      <div class="pv-srcnote" style="font-size:12px;color:#999;line-height:1.6;padding:0 4px;">${esc(pm.source || '')}. 면적은 벽 중심선 기준이라 실제 마감 면적과 차이가 있을 수 있어요.</div>
+      ${r ? `<div class="pv-card pw-card"><div class="pw-hd"><b>${esc(r.name)}</b><small>벽 ${r.poly.length}면 · 안쪽 치수(mm)</small></div>${wallList}</div>` : ''}
+      <div class="pv-srcnote" style="font-size:12px;color:#999;line-height:1.6;padding:0 4px;">${exact ? '치수는 ' + esc(src) + '. 실제 현장과 ±30mm 정도 차이가 날 수 있어요.' : '치수는 ' + esc(src) + '이라 벽 두께만큼 실제보다 커요. 실측값 입력 기능이 곧 추가돼요.'}</div>
     </div>
   </div>`;
-  if (_onlyRight) {
-    const tmp = document.createElement('div'); tmp.innerHTML = _html;
-    const nr = tmp.querySelector('.pv-right'), or = ov.querySelector('.pv-right');
-    if (nr && or) { or.replaceWith(nr); _planTabCenter(nr); }
-    return;
-  }
+  if (_onlyRight) { const tmp = document.createElement('div'); tmp.innerHTML = _html; const nr = tmp.querySelector('.pv-right'), or = ov.querySelector('.pv-right'); if (nr && or) or.replaceWith(nr); return; }
   ov.innerHTML = _html;
-  _planTabCenter(ov);
   _planBindStage(); _planApplyZoom();
-  if (keepScroll) { const r = ov.querySelector('.pv-right'); if (r) r.scrollTop = rightScroll; const b = ov.querySelector('.pv-body'); if (b) b.scrollTop = bodyScroll; }
+  if (keepScroll) { const b = ov.querySelector('.pv-body'); if (b) b.scrollTop = bodyScroll; }
   if (document.getElementById('form-view-panel')?.dataset.fpsub === 'pdf') _ivPdfMount(true);
 }
 function _renderEstimateCard() {
