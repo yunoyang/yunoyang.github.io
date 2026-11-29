@@ -2504,6 +2504,14 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 #login-banner .lb-go { flex-shrink:0; height:30px; padding:0 12px; border:none; border-radius:15px; background:#111; color:#fff; font-size:13px; font-weight:600; font-family:inherit; cursor:pointer; }
 #login-banner .lb-x { flex-shrink:0; width:28px; height:28px; border:none; background:none; color:#8b95a1; font-size:13px; cursor:pointer; }
 .pw-card { padding:16px; }
+button.pw-row { width:100%; background:none; border-left:none; border-right:none; border-bottom:none; font:inherit; text-align:left; cursor:pointer; }
+button.pw-row:disabled { cursor:default; }
+.pe-sub { font-size:13px; color:#6b7684; margin-bottom:10px; line-height:1.5; }
+.pe-svg { background:#fff; border:1px solid #eceef0; border-radius:12px; padding:8px; margin-bottom:12px; overflow-x:auto; }
+.pe-list { display:grid; margin-bottom:10px; }
+.pe-row { display:flex; align-items:center; gap:10px; padding:10px 2px; border-top:1px solid #f2f3f5; font-size:14px; }
+.pe-row i { width:10px; height:10px; border-radius:3px; flex:none; } .pe-row b { flex:none; } .pe-row span { flex:1; color:#6b7684; font-size:13px; } .pe-row em { font-style:normal; font-weight:700; font-variant-numeric:tabular-nums; font-size:13px; }
+.pe-note { font-size:12px; color:#8b95a1; line-height:1.5; }
 .pw-hd { display:flex; align-items:baseline; gap:8px; margin-bottom:8px; } .pw-hd b { font-size:18px; } .pw-hd small { color:#8b95a1; font-size:13px; }
 .pw-row { display:flex; align-items:center; gap:12px; padding:11px 2px; border-top:1px solid #f2f3f5; font-size:14px; }
 .pw-row b { width:26px; height:26px; border-radius:8px; background:#fff3e8; color:#e8731a; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
@@ -17046,7 +17054,8 @@ function _planBindStage() {
     pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
     if (wasTap && e.type === 'pointerup') {
       const el = document.elementFromPoint(e.clientX, e.clientY), oid = el && el.getAttribute && el.getAttribute('data-obj');
-      const zid = el && el.getAttribute && el.getAttribute('data-zone');
+      const zid = el && el.getAttribute && el.getAttribute('data-zone'), wid = el && el.getAttribute && el.getAttribute('data-wall');
+      if (wid) { const [rr, ii] = wid.split(':'); _planElevOpen(rr, +ii); return; }
       if (oid) _planSelectObj(oid);
       else if (zid) { _planObjSel = null; _planSelect(zid); }
     }
@@ -17238,14 +17247,14 @@ function _ivFpModeHtml(k) { return `<div class="pv-mode"><button class="${k === 
 // ===== 평면도 = 벽 치수 도면 (2026-11-28 개편) =====
 // 구역 면적·자재 카드 대신, 모든 방의 벽 안쪽 실제 길이(mm)를 도면처럼 표시. 방을 누르면 그 방 벽 목록(A·B·C…).
 // 정자동 프로젝트: SketchUp 3D 모델에서 뽑은 벽 안쪽 면 데이터 / 그 외: 구역 축선 기준(실측 입력으로 보정 예정)
-let _planWalls = null, _planWallsLoading = false, _planSection = null;
+let _planWalls = null, _planWallsLoading = false, _planSection = null, _planElev = null;
 function _planRooms(pm) {
   if (pm.name === PLAN_DEFAULT.name) {
     if (_planWalls) return { rooms: _planWalls.rooms, src: _planWalls.source, exact: true, section: _planSection };
     if (!_planWallsLoading) {
       _planWallsLoading = true;
-      Promise.all([fetch(_assetUrl('assets/models/jeongja-woosung.walls.json')).then(r => r.json()), fetch(_assetUrl('assets/models/jeongja-woosung.section.json')).then(r => r.json()).catch(() => null)])
-        .then(([j, sec]) => { _planWalls = j; _planSection = sec && sec.segs; _planWallsLoading = false; try { _renderPlanView(true); } catch (e) {} })
+      Promise.all([fetch(_assetUrl('assets/models/jeongja-woosung.walls.json')).then(r => r.json()), fetch(_assetUrl('assets/models/jeongja-woosung.section.json')).then(r => r.json()).catch(() => null), fetch(_assetUrl('assets/models/jeongja-woosung.elev.json')).then(r => r.json()).catch(() => null)])
+        .then(([j, sec, el]) => { _planWalls = j; _planSection = sec && sec.segs; _planElev = el; _planWallsLoading = false; try { _renderPlanView(true); } catch (e) {} })
         .catch(() => { _planWallsLoading = false; });
     }
   }
@@ -17263,6 +17272,7 @@ function _planWallSvg(rooms, sel, section) {
     fills += `<polygon data-zone="${r.id}" points="${P.map(p => p.join(',')).join(' ')}" fill="${on ? '#fff3e8' : (section ? '#fff' : '#fafafa')}" style="cursor:pointer"/>`;
     P.forEach((p, i) => {
       const q = P[(i + 1) % n], open = r.open && r.open[i];
+      if (on && !open) walls += `<line data-wall="${r.id}:${i}" x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="transparent" stroke-width="260" style="cursor:pointer"/>`;
       if (!section || on) walls += `<line x1="${p[0]}" y1="${p[1]}" x2="${q[0]}" y2="${q[1]}" stroke="${open ? '#c9cdd2' : (on ? '#e8731a' : '#222')}" stroke-width="${section ? (open ? 14 : 30) : (open ? 18 : (on ? 70 : 55))}" ${open ? 'stroke-dasharray="80 70"' : ''} stroke-linecap="square" pointer-events="none"/>`;
       if (open || L[i] < 250) return;
       const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, vert = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]);
@@ -17277,6 +17287,54 @@ function _planWallSvg(rooms, sel, section) {
   const sec = section ? `<g pointer-events="none" stroke="#1f2329" stroke-width="14" stroke-linecap="round">${section.map(q => `<line x1="${q[0]}" y1="${q[1]}" x2="${q[2]}" y2="${q[3]}"/>`).join('')}</g>` : '';
   return s + fills + sec + walls + labels + '</svg>';
 }
+// ── 전개도: 방 안에서 벽을 정면으로 본 그림 (왼쪽 모서리 기준 거리, 바닥 기준 높이)
+function _planElevOf(rid, i) { const w = _planElev && _planElev.walls && _planElev.walls[rid]; return w ? w[i] : null; }
+function _planElevSvg(rid, i, len, CH) {
+  const ev = _planElevOf(rid, i) || { ops: [], pts: [] }, ops = ev.ops || [], pts = ev.pts || [];
+  const m = 420, W = len + m * 2, H = CH + m * 2 + 260, fs = Math.max(90, Math.min(150, len / 22));
+  const T = (x, y, t, o = {}) => `<text x="${x}" y="${y}" text-anchor="${o.a || 'middle'}" dominant-baseline="middle" font-size="${o.fs || fs}" font-weight="${o.w || 600}" fill="${o.c || '#333'}" stroke="#fff" stroke-width="${(o.fs || fs) * .22}" paint-order="stroke"${o.rot ? ` transform="rotate(-90 ${x} ${y})"` : ''}>${t}</text>`;
+  const Ln = (x1, y1, x2, y2, c = '#8b95a1', w = 10, dash = '') => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${w}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  const Y = z => CH - z;
+  let s = `<svg viewBox="${-m} ${-m} ${W} ${H}" style="width:100%;height:auto;display:block;font-family:inherit;">`;
+  s += `<rect x="0" y="0" width="${len}" height="${CH}" fill="#f7f8fa" stroke="#1f2329" stroke-width="22"/>`;
+  s += Ln(0, -220, len, -220) + Ln(0, -280, 0, -160) + Ln(len, -280, len, -160) + T(len / 2, -300, len.toLocaleString(), { w: 800, c: '#111', fs: fs * 1.15 });
+  s += Ln(-220, 0, -220, CH) + Ln(-280, 0, -160, 0) + Ln(-280, CH, -160, CH) + T(-300, CH / 2, CH.toLocaleString(), { rot: 1, w: 800, c: '#111' });
+  const marks = [0, len];
+  ops.forEach(o => {
+    const x = o.s, w = o.w, y0 = Y(o.z1), h = o.z1 - o.z0, door = o.t === 'door';
+    s += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${door ? '#f1e6d8' : '#e3efff'}" stroke="${door ? '#a0703d' : '#3b82c4'}" stroke-width="16"/>`;
+    if (door) s += Ln(x, CH, x + w, y0, '#a0703d', 8, '40 30');
+    else s += Ln(x + w / 2, y0, x + w / 2, Y(o.z0), '#3b82c4', 8) + Ln(x, (y0 + Y(o.z0)) / 2, x + w, (y0 + Y(o.z0)) / 2, '#3b82c4', 8);
+    s += T(x + w / 2, y0 + Math.min(h / 2, 260), `${door ? esc(o.n || '문') : '창'} ${w.toLocaleString()}×${h.toLocaleString()}`, { c: door ? '#7a5228' : '#1f5f9a', fs: fs * .85 });
+    if (!door) s += T(x + w + 40, Y(o.z0 / 2), `창대 ${o.z0.toLocaleString()}`, { a: 'start', c: '#1f5f9a', fs: fs * .75 });
+    marks.push(x, x + w);
+  });
+  const mk = [...new Set(marks.map(v => Math.max(0, Math.min(len, Math.round(v)))))].sort((a, b) => a - b), yb = CH + 230;
+  s += Ln(0, yb, len, yb);
+  mk.forEach(v => { s += Ln(v, yb - 60, v, yb + 60); });
+  for (let k = 1; k < mk.length; k++) { const d = mk[k] - mk[k - 1]; if (d >= 120) s += T((mk[k] + mk[k - 1]) / 2, yb + 120, d.toLocaleString(), { fs: fs * .8 }); }
+  const PC = { outlet: '#e8731a', wet: '#0fa37f', tv: '#7b4dff', sw: '#2f80ff', panel: '#6b7684' };
+  pts.forEach(p => {
+    const x = Math.min(len - 40, Math.max(40, p.s)), y = Y(p.z), c = PC[p.t] || '#e8731a';
+    s += `<rect x="${x - 45}" y="${y - 45}" width="90" height="90" rx="14" fill="#fff" stroke="${c}" stroke-width="16"/><circle cx="${x}" cy="${y}" r="16" fill="${c}"/>`;
+    s += Ln(x, y + 50, x, CH, c, 6, '20 20');
+    s += T(x, y - 110, `${esc(p.n)} H${p.z.toLocaleString()}`, { c, fs: fs * .7 }) + T(x, CH - 60, `${Math.round(p.s).toLocaleString()}`, { c, fs: fs * .65 });
+  });
+  return s + '</svg>';
+}
+function _planElevOpen(rid, i) {
+  const pm = _planGet(getProject()); if (!pm) return;
+  const { rooms } = _planRooms(pm), r = rooms.find(x => x.id === rid); if (!r) return;
+  const len = _wallLens(r.poly)[i], CH = pm.ceiling || 2300, ev = _planElevOf(rid, i) || { ops: [], pts: [] };
+  const PC = { outlet: '#e8731a', wet: '#0fa37f', tv: '#7b4dff', sw: '#2f80ff', panel: '#6b7684' };
+  const rows = [...(ev.ops || []).map(o => `<div class="pe-row"><i style="background:${o.t === 'door' ? '#a0703d' : '#3b82c4'}"></i><b>${o.t === 'door' ? esc(o.n || '문') : '창'}</b><span>폭 ${o.w.toLocaleString()} · 높이 ${(o.z1 - o.z0).toLocaleString()}${o.z0 ? ' · 창대 ' + o.z0.toLocaleString() : ''}</span><em>왼쪽에서 ${o.s.toLocaleString()}</em></div>`),
+    ...(ev.pts || []).map(p => `<div class="pe-row"><i style="background:${PC[p.t] || '#e8731a'}"></i><b>${esc(p.n)}</b><span>높이 ${p.z.toLocaleString()}</span><em>왼쪽에서 ${Math.round(p.s).toLocaleString()}</em></div>`)].join('');
+  _tplSheetOpen(`<div class="tpl-hd"><span></span><b>${esc(r.name)} · ${_WALL_ABC[i]} 벽 전개도</b><button onclick="_tplClose()" aria-label="닫기">✕</button></div>
+    <div class="tpl-bd"><div class="pe-sub">방 안에서 벽을 바라본 모습 · 길이 ${len.toLocaleString()} × 천장 ${CH.toLocaleString()}mm · 거리는 왼쪽 모서리 기준</div>
+      <div class="pe-svg">${_planElevSvg(rid, i, len, CH)}</div>
+      ${rows ? `<div class="pe-list">${rows}</div>` : '<div class="pe-sub">이 벽에는 문·창·콘센트 정보가 없어요.</div>'}
+      <div class="pe-note">${esc((_planElev && _planElev.note) || '')}. 시공 전 현장 실측으로 확인하세요.</div></div>`);
+}
 function _renderPlanView(keepScroll) {
   const ov = document.getElementById('plan-view'), pm = _planGet(getProject()); if (!ov || !pm) return;
   const bodyScroll = keepScroll ? (ov.querySelector('.pv-body') || {}).scrollTop : 0;
@@ -17289,7 +17347,8 @@ function _renderPlanView(keepScroll) {
   const L = r ? _wallLens(r.poly) : [];
   const wallList = r ? r.poly.map((p, i) => {
     const q = r.poly[(i + 1) % r.poly.length], vert = Math.abs(q[0] - p[0]) < Math.abs(q[1] - p[1]), open = r.open && r.open[i];
-    return `<div class="pw-row${open ? ' open' : ''}"><b>${_WALL_ABC[i]}</b><span>${vert ? '세로 벽' : '가로 벽'}${open ? ' · 벽 없음(트임)' : ''}</span><em>${open ? '—' : L[i].toLocaleString() + ' mm'}</em></div>`;
+    const ev = _planElevOf(r.id, i), cnt = ev ? [ev.ops.filter(o => o.t === 'door').length ? '문 ' + ev.ops.filter(o => o.t === 'door').length : '', ev.ops.filter(o => o.t === 'win').length ? '창 ' + ev.ops.filter(o => o.t === 'win').length : '', ev.pts.length ? '콘센트·스위치 ' + ev.pts.length : ''].filter(Boolean).join(' · ') : '';
+    return `<button class="pw-row${open ? ' open' : ''}" ${open ? 'disabled' : `onclick="_planElevOpen('${r.id}',${i})"`}><b>${_WALL_ABC[i]}</b><span>${vert ? '세로 벽' : '가로 벽'}${open ? ' · 벽 없음(트임)' : (cnt ? ' · ' + cnt : '')}</span><em>${open ? '—' : L[i].toLocaleString() + ' mm'}</em>${open ? '' : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#b0b8c1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>'}</button>`;
   }).join('') : '';
   const _html = `
   <div class="pv-hd">
@@ -17304,7 +17363,7 @@ function _renderPlanView(keepScroll) {
       <div style="font-size:12px;color:#999;">방을 누르면 그 방의 벽 치수가 A·B·C 순서로 나와요 · 두 손가락으로 확대</div>
     </div>
     <div class="pv-right">
-      ${r ? `<div class="pv-card pw-card"><div class="pw-hd"><b>${esc(r.name)}</b><small>벽 ${r.poly.length}면 · 안쪽 치수(mm)</small></div>${wallList}</div>` : ''}
+      ${r ? `<div class="pv-card pw-card"><div class="pw-hd"><b>${esc(r.name)}</b><small>벽 ${r.poly.length}면 · 벽을 누르면 전개도</small></div>${wallList}</div>` : ''}
       <div class="pv-srcnote" style="font-size:12px;color:#999;line-height:1.6;padding:0 4px;">${exact ? '치수는 ' + esc(src) + '. 실제 현장과 ±30mm 정도 차이가 날 수 있어요.' : '치수는 ' + esc(src) + '이라 벽 두께만큼 실제보다 커요. 실측값 입력 기능이 곧 추가돼요.'}</div>
     </div>
   </div>`;
