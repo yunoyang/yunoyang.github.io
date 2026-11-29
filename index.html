@@ -21289,9 +21289,13 @@ function _renderFurnitureCategoryGrid() {
     if (pendingCount > 0) metaParts.push(`<span style="color:#2e7d32;">구매예정 ${pendingCount}개</span>`);
     const meta = metaParts.join(sep);
 
-    const imgItems = [...catItems].reverse().filter(it => it.imageUrl);
-    const ordered = [...imgItems.filter(it => _getFurnitureStatus(it) === '구매예정'), ...imgItems.filter(it => _getFurnitureStatus(it) !== '구매예정')];
-    const collage = _cardCollage(ordered.slice(0, 3).map(it => it.imageUrl));
+    // 썸네일 1장: 최근 구매완료한 제품 이미지 → 없으면 가장 최근에 올린 제품 이미지
+    const withImg = catItems.map((it, i) => ({ it, i })).filter(x => x.it.imageUrl);
+    const boughtPick = withImg.filter(x => x.it.bought).sort((a, b) => (b.it.boughtAt || 0) - (a.it.boughtAt || 0) || b.i - a.i)[0];
+    const ts = it => it.createdAt || it.addedAt || (+String(it.id || '').split('_')[1] || 0);
+    const recentPick = withImg.sort((a, b) => ts(b.it) - ts(a.it))[0];
+    const pick = boughtPick || recentPick;
+    const collage = _cardCollage(pick ? [pick.it.imageUrl] : []);
 
     return `
       <div onclick="_openFurnitureCategoryDetail('${esc(cat)}')" style="background:#fff;border-radius:14px;overflow:visible;cursor:pointer;-webkit-tap-highlight-color:transparent;">
