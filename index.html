@@ -22288,7 +22288,7 @@ function _fdRender() {
     </div></div>
     <div class="ptn-ft fd-ft">
       ${edit ? `<button class="fd-edit" onclick="_fdClose();_editFurnitureItem('${it.id}')">수정</button>` : ''}
-      <button class="ptn-cta" ${it.url ? `onclick="_openProduct('${String(it.url).replace(/'/g, '%27')}')"` : 'disabled'}>${it.url ? '구매하기' : '구매 링크 없음'}</button>
+      <button class="ptn-cta" ${it.url ? `onclick="_openProduct('${String(it.url).replace(/'/g, '%27')}')"` : 'disabled'}>${it.url ? (it.bought ? '제품 보러가기' : '구매하기') : '구매 링크 없음'}</button>
     </div>`);
 }
 function _fdDots(el) {
