@@ -21266,6 +21266,8 @@ function _renderFurnitureCategoryGrid() {
   const items = _getFurnitureItems();
   const pendingItems = items.filter(it => _getFurnitureStatus(it) === '구매예정');
   const pendingTotal = pendingItems.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
+  const boughtItems = items.filter(it => it.bought);
+  const boughtTotal = boughtItems.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
 
   // 카테고리별 그룹핑
   const catMap = {};
@@ -21311,9 +21313,13 @@ function _renderFurnitureCategoryGrid() {
         <span style="font-size:13px;color:#888;">구매예정 총액</span>
         <span style="font-size:16px;font-weight:400;color:#222;">${pendingTotal ? pendingTotal.toLocaleString()+'원' : '—'}</span>
       </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+        <span style="font-size:13px;color:#888;">구매완료 금액</span>
+        <span style="font-size:16px;font-weight:600;color:#111;">${boughtTotal ? boughtTotal.toLocaleString()+'원' : '—'}${pendingTotal && boughtTotal ? `<small style="font-size:12px;color:#888;font-weight:400;margin-left:6px;">${Math.round(boughtTotal / pendingTotal * 100)}%</small>` : ''}</span>
+      </div>
       <div style="display:flex;justify-content:space-between;">
         <span style="font-size:13px;color:#888;">제품 현황</span>
-        <span style="font-size:13px;color:#555;">구매예정 ${pendingItems.length}개 · 총 ${items.length}개</span>
+        <span style="font-size:13px;color:#555;">구매완료 <b style="color:#111;">${boughtItems.length}개</b> · 구매예정 ${pendingItems.length}개 · 총 ${items.length}개</span>
       </div>
     </div>
     ${cats.length === 0
