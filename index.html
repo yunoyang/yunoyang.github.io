@@ -2483,6 +2483,10 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fd-chip.on { border-color:#2e7d32; background:#f0faf0; color:#2e7d32; }
 .fd-chip.bought { border-color:#111; background:#111; color:#fff; }
 .fd-chip.own { display:inline-flex; align-items:center; color:#2e7d32; }
+.fd-memo { margin-top:16px; display:grid; gap:8px; }
+.fd-memo label { font-size:14px; font-weight:600; color:#111; }
+.fd-memo textarea { width:100%; box-sizing:border-box; min-height:88px; border:1px solid #e5e8eb; border-radius:12px; padding:12px 14px; font:inherit; font-size:15px; line-height:1.5; resize:vertical; background:#fafbfc; color:#111; }
+.fd-memo textarea:focus { outline:none; border-color:#111; background:#fff; }
 .fd-rows { margin-top:8px; }
 .fd-quick { margin-top:8px; border-top:1px solid #f2f4f6; }
 .fd-q { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:56px; border-bottom:1px solid #f2f4f6; }
@@ -22239,7 +22243,7 @@ function _fdRender() {
     ? `<div class="fd-gal" onscroll="_fdDots(this)">${imgs.map((u, i) => `<div class="fd-slide"><img src="${esc(u)}" alt="" referrerpolicy="no-referrer">${edit && i > 0 ? `<button class="fd-del" onclick="_fdDelImg(${i})" aria-label="사진 삭제">✕</button>` : ''}</div>`).join('')}</div>
        ${imgs.length > 1 ? `<div class="fd-dots">${imgs.map((_, i) => `<span class="${i ? '' : 'on'}"></span>`).join('')}</div>` : ''}`
     : `<div class="fd-empty">사진이 없어요</div>`;
-  const rows = (edit ? [['사이즈', it.size], ['메모', it.note]] : [['카테고리', it.category || '기타'], ['수량', `${qty}개`], ['사이즈', it.size], ['메모', it.note]]).filter(([, v]) => v);
+  const rows = (edit ? [['사이즈', it.size]] : [['카테고리', it.category || '기타'], ['수량', `${qty}개`], ['사이즈', it.size], ['메모', it.note]]).filter(([, v]) => v);
   const quick = edit ? `<div class="fd-quick">
       <div class="fd-q"><span>수량</span><div class="fd-step"><button onclick="_fdSet('qty', ${Math.max(1, qty - 1)})" ${qty <= 1 ? 'disabled' : ''}>−</button><b>${qty}</b><button onclick="_fdSet('qty', ${qty + 1})">＋</button></div></div>
       <div class="fd-q"><span>가격 (1개)</span><div class="fd-won"><input type="text" inputmode="numeric" value="${price ? price.toLocaleString() : ''}" placeholder="0" oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')" onchange="_fdSet('price', parseInt(this.value.replace(/,/g,''))||0)"><em>원</em></div></div>
@@ -22259,6 +22263,7 @@ function _fdRender() {
         </div>
         ${quick}
         ${rows.length ? `<div class="fd-rows">${rows.map(([k, v]) => `<div class="ptn-row"><span>${k}</span><em style="white-space:pre-line;">${esc(v)}</em></div>`).join('')}</div>` : ''}
+        ${edit ? `<div class="fd-memo"><label for="fd-memo-in">메모</label><textarea id="fd-memo-in" rows="3" placeholder="색상·옵션, 설치 위치, 배송일, 업체 연락처 등을 적어 두세요" onblur="_fdMemo(this.value)">${esc(it.note || '')}</textarea></div>` : ''}
       </div>
     </div></div>
     <div class="ptn-ft fd-ft">
@@ -22273,6 +22278,11 @@ function _fdDots(el) {
 function _fdSave(it) {
   it.updatedAt = Date.now(); save();
   const proj = getProject(); try { if (proj?.cloudId) _syncFurnitureToCloud(proj); } catch (e) {}
+}
+function _fdMemo(v) {
+  const it = _fdItem(); if (!it || !canEdit()) return;
+  v = String(v || '').trim(); if ((it.note || '') === v) return;
+  it.note = v; _fdSave(it); showToastMessage(_ti('check') + '메모를 저장했어요');
 }
 function _fdSet(k, v) {
   const it = _fdItem(); if (!it || !canEdit()) return;
