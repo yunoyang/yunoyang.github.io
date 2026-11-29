@@ -18315,6 +18315,8 @@ async function _fetchFurnitureFromCloud() {
       localStorage.setItem('vibespace', JSON.stringify(state));
       renderFurnitureTab();
     }
+    // 로컬에만 있는 제품(동시 저장 때 서버에서 덮여 사라진 것 포함)은 다시 서버에 올려 복구
+    if (newLocalOnly.length) _syncFurnitureToCloud(proj);
   } catch(e) { console.warn('_fetchFurnitureFromCloud:', e); }
 }
 
