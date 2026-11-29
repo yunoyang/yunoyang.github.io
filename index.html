@@ -2483,6 +2483,16 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fd-chip.on { border-color:#2e7d32; background:#f0faf0; color:#2e7d32; }
 .fd-chip.bought { border-color:#111; background:#111; color:#fff; }
 .fd-chip.own { display:inline-flex; align-items:center; color:#2e7d32; }
+.fcat-list { display:grid; background:#fff; border-radius:16px; border:1px solid #eef0f5; overflow:hidden; margin-top:12px; }
+.fcat-row { display:flex; align-items:center; gap:12px; width:100%; padding:10px 14px; border:none; border-top:1px solid #f2f3f5; background:none; font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.fcat-row:first-child { border-top:none; }
+.fcat-row:active { background:#f7f8fa; }
+.fcat-thumb { width:52px; height:52px; border-radius:10px; overflow:hidden; background:#f2f4f6; flex:none; display:flex; align-items:center; justify-content:center; }
+.fcat-thumb img { width:100%; height:100%; object-fit:cover; }
+.fcat-txt { flex:1; min-width:0; display:grid; gap:2px; }
+.fcat-txt b { font-size:15px; font-weight:600; color:#111; }
+.fcat-txt small { font-size:12.5px; color:#6b7684; display:flex; gap:6px; flex-wrap:wrap; }
+.fcat-row em { font-style:normal; font-size:13px; font-weight:600; color:#333; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .fd-memo { margin-top:16px; display:grid; gap:8px; }
 .fd-memo label { font-size:14px; font-weight:600; color:#111; }
 .fd-memo textarea { width:100%; box-sizing:border-box; min-height:88px; border:1px solid #e5e8eb; border-radius:12px; padding:12px 14px; font:inherit; font-size:15px; line-height:1.5; resize:vertical; background:#fafbfc; color:#111; }
@@ -21295,16 +21305,16 @@ function _renderFurnitureCategoryGrid() {
     const ts = it => it.createdAt || it.addedAt || (+String(it.id || '').split('_')[1] || 0);
     const recentPick = withImg.sort((a, b) => ts(b.it) - ts(a.it))[0];
     const pick = boughtPick || recentPick;
-    const collage = _cardCollage(pick ? [pick.it.imageUrl] : []);
-
+    const thumb = pick ? `<img src="${esc(pick.it.imageUrl)}" alt="" loading="lazy" onerror="this.style.opacity=0">` : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c4c9cf" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
+    const boughtN = catItems.filter(it => it.bought).length;
+    const sum = catItems.filter(it => _getFurnitureStatus(it) === '구매예정').reduce((a, it) => a + (it.price || 0) * (it.qty || 1), 0);
     return `
-      <div onclick="_openFurnitureCategoryDetail('${esc(cat)}')" style="background:#fff;border-radius:14px;overflow:visible;cursor:pointer;-webkit-tap-highlight-color:transparent;">
-        ${collage}
-        <div style="padding:10px 8px 14px;">
-          <div style="font-size:16px;font-weight:400;color:#1a1a1a;line-height:1.3;">${esc(cat)}</div>
-          <div style="font-size:13px;color:#555;margin-top:2px;display:flex;align-items:center;gap:8px;">${meta}</div>
-        </div>
-      </div>`;
+      <button class="fcat-row" onclick="_openFurnitureCategoryDetail('${esc(cat)}')">
+        <span class="fcat-thumb">${thumb}</span>
+        <span class="fcat-txt"><b>${esc(cat)}</b><small>${meta}${boughtN ? `${sep}<span style="color:#111;">구매완료 ${boughtN}개</span>` : ''}</small></span>
+        ${sum ? `<em>${sum.toLocaleString()}원</em>` : ''}
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b0b8c1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
+      </button>`;
   };
 
   // 추천 배너는 아직 제품이 하나도 없는 프로젝트에만
@@ -21328,7 +21338,7 @@ function _renderFurnitureCategoryGrid() {
     </div>
     ${cats.length === 0
       ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">아직 등록된 제품이 없습니다</div>`
-      : `<div class="furniture-cat-grid">${cats.map(c => catCardHtml(c)).join('')}</div>`
+      : `<div class="fcat-list">${cats.map(c => catCardHtml(c)).join('')}</div>`
     }
   `;
 }
