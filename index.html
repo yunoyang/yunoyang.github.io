@@ -18471,7 +18471,10 @@ function _syncProjToCloud(proj) {
   // contentLinks는 협업자가 로컬에만 저장한 데이터를 잃지 않도록 read-merge-write
   // (return 필수 — 호출부에서 await로 완료를 기다릴 수 있어야 함. 안 그러면 빠른 새로고침/
   // 화면전환 시 아직 끝나지 않은 네트워크 요청이 끊겨 방금 저장한 데이터가 유실될 수 있음)
-  return _db.collection('vb_projects').doc(proj.cloudId).get().then(snap => {
+  // 동시 편집 대응: 읽기→병합→쓰기를 트랜잭션으로 묶음. 그 사이 다른 사람이 저장하면 Firestore가
+  // 최신 문서로 다시 읽어 병합을 재시도하므로, 두 사람이 동시에 제품을 추가해도 한쪽이 덮어써지지 않음
+  const _ref = _db.collection('vb_projects').doc(proj.cloudId);
+  return _db.runTransaction(async _tx => { const snap = await _tx.get(_ref);
     const projData = JSON.parse(JSON.stringify(proj));
     delete projData.myRole;
     const cloudData = snap.data()?.projectData || {};
@@ -18558,14 +18561,7 @@ function _syncProjToCloud(proj) {
       'meta.updatedBy': state.user.email,
       'meta.updatedBySessionId': _sessionId,
     };
-    return _db.collection('vb_projects').doc(proj.cloudId).update(payload)
-      .catch(e => {
-        if (e.code === 'not-found') {
-          // 문서 없음 → set(merge)로 폴백
-          return _db.collection('vb_projects').doc(proj.cloudId).set(payload, { merge: true });
-        }
-        throw e;
-      });
+    if (snap.exists) _tx.update(_ref, payload); else _tx.set(_ref, payload, { merge: true }); // 문서 없음 → set(merge)
   }).catch(e => {
     if (e.code === 'permission-denied' || e.code === 'unauthenticated') {
       console.warn('sync permission issue:', e.code);
@@ -18655,16 +18651,19 @@ async function _syncFurnitureToCloud(proj) {
   const ok = await _initFirebase();
   if (!ok || !_db) return;
   try {
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudFurniture = snap.data()?.projectData?.furnitureItems || [];
-    const merged = _mergeListById(proj.furnitureItems, cloudFurniture, { newFirst: true, type: 'furnitureItem' });
-    // base64 이미지는 Firestore에 저장하지 않음 (1MB 문서 제한 방지)
-    const mergedForCloud = merged.map(_stripFurniDataImgs);
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.furnitureItems': mergedForCloud,
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    // 동시 입력 대응: 트랜잭션 — 그 사이 다른 사람이 제품을 저장했으면 최신 목록으로 다시 병합해서 씀
+    const _ref = _db.collection('vb_projects').doc(proj.cloudId);
+    const merged = await _db.runTransaction(async tx => {
+      const snap = await tx.get(_ref);
+      const cloudFurniture = snap.data()?.projectData?.furnitureItems || [];
+      const m = _mergeListById(proj.furnitureItems, cloudFurniture, { newFirst: true, type: 'furnitureItem' });
+      tx.update(_ref, {
+        'projectData.furnitureItems': m.map(_stripFurniDataImgs), // base64 이미지는 저장 안 함 (1MB 제한)
+        'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
+        'meta.updatedBy': state.user?.email || '',
+        'meta.updatedBySessionId': _sessionId,
+      });
+      return m;
     });
     proj.furnitureItems = _mergeListById(proj.furnitureItems, merged, { newFirst: true, type: 'furnitureItem' });
     localStorage.setItem('vibespace', JSON.stringify(state));
