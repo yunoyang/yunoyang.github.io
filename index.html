@@ -2493,6 +2493,17 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fcat-txt b { font-size:17px; font-weight:600; color:#111; }
 .fcat-txt small { font-size:13px; color:#6b7684; display:flex; gap:6px; flex-wrap:wrap; }
 .fcat-row em { font-style:normal; font-size:14px; font-weight:600; color:#333; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fd-order { margin-top:16px; display:grid; gap:10px; padding:16px; border-radius:14px; background:#f6f8fa; }
+.fd-order b { font-size:15px; }
+.fd-order label { display:flex; align-items:center; gap:12px; }
+.fd-order label span, .fd-oimg-t { width:64px; flex:none; font-size:14px; color:#4e5968; }
+.fd-order input { flex:1; min-width:0; height:42px; border:1px solid #e5e8eb; border-radius:10px; padding:0 12px; font:inherit; font-size:15px; background:#fff; color:#111; box-sizing:border-box; }
+.fd-order small { color:#3182f6; font-size:13px; }
+.fd-oimgs { display:flex; flex-wrap:wrap; gap:8px; }
+.fd-oimgs > div { position:relative; }
+.fd-oimgs img { width:72px; height:72px; object-fit:cover; border-radius:10px; cursor:pointer; display:block; }
+.fd-oimgs button { position:absolute; top:-6px; right:-6px; width:22px; height:22px; border-radius:50%; border:none; background:#111; color:#fff; font-size:14px; line-height:1; cursor:pointer; }
+.fd-oadd { width:72px; height:72px; border:1.5px dashed #c9cfd6; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:22px; color:#8b95a1; cursor:pointer; background:#fff; }
 .fd-memo { margin-top:16px; display:grid; gap:8px; }
 .fd-memo label { font-size:14px; font-weight:600; color:#111; }
 .fd-memo textarea { width:100%; box-sizing:border-box; min-height:88px; border:1px solid #e5e8eb; border-radius:12px; padding:12px 14px; font:inherit; font-size:15px; line-height:1.5; resize:vertical; background:#fafbfc; color:#111; }
@@ -12363,7 +12374,10 @@ function _gtHtml(proj, procs, boxW) {
   const today = _vs2Today();
   const f = proj.form || {}, noise = proj.scheduleNoise || [];
   // 실제 공사 기간(착공~완공) 안의 일정만 — 기간 밖 단계는 빼고, 걸친 단계는 기간에 맞춰 자름
-  const PS = f.startDate || '', PE = f.endDate || '';
+  const PS = f.startDate || '';
+  let PE = f.endDate || '';
+  // 제품 배송 일정은 완공 뒤(입주 준비)에 있는 경우가 많아, 기간 끝을 마지막 배송일까지 늘림
+  if (PE) procs.forEach(p => { if (p.delivery && p.scheduleEnd > PE) PE = p.scheduleEnd; });
   const clip = ph => ph.map((x, i) => ({ ...x, _i: i })).filter(x => (!PS || x.end >= PS) && (!PE || x.start <= PE)).map(x => ({ ...x, start: PS && x.start < PS ? PS : x.start, end: PE && x.end > PE ? PE : x.end }));
   const all = procs.map(p => ({ p, ph: clip(_gtPhases(p)) })).filter(r => r.ph.length);
   if (!all.length) return `<div style="text-align:center;padding:40px 0;color:#aaa;font-size:14px;">${PS ? '공사 기간 안에 잡힌 일정이 없어요' : '일정이 있는 공정이 없어요'}</div>`;
@@ -22284,6 +22298,14 @@ function _fdRender() {
         </div>
         ${quick}
         ${rows.length ? `<div class="fd-rows">${rows.map(([k, v]) => `<div class="ptn-row"><span>${k}</span><em style="white-space:pre-line;">${esc(v)}</em></div>`).join('')}</div>` : ''}
+        ${it.bought ? `<div class="fd-order"><b>주문 정보</b>
+          <label><span>주문번호</span><input type="text" value="${esc(it.orderNo || '')}" placeholder="예: 2026112912345" ${edit ? `onchange="_fdOrder('orderNo', this.value)"` : 'disabled'}></label>
+          <label><span>배송일자</span><input type="date" value="${esc(it.deliveryDate || '')}" ${edit ? `onchange="_fdOrder('deliveryDate', this.value)"` : 'disabled'}></label>
+          ${it.deliveryDate ? '<small>일정 간트차트에 배송 일정으로 추가돼요</small>' : ''}
+          <span class="fd-oimg-t">주문내역</span>
+          <div class="fd-oimgs">${(it.orderImgs || []).map((u, k) => `<div><img src="${esc(u)}" onclick="window.open('${esc(u)}','_blank')" alt="">${edit ? `<button onclick="_fdDelOrderImg(${k})" aria-label="삭제">×</button>` : ''}</div>`).join('')}
+            ${edit ? `<label class="fd-oadd">＋<input type="file" accept="image/*" multiple style="display:none" onchange="_fdAddImgs(this, true)"></label>` : ''}</div>
+        </div>` : ''}
         ${edit ? `<div class="fd-memo"><label for="fd-memo-in">메모</label><textarea id="fd-memo-in" rows="3" placeholder="색상·옵션, 설치 위치, 배송일, 업체 연락처 등을 적어 두세요" onblur="_fdMemo(this.value)">${esc(it.note || '')}</textarea></div>` : ''}
       </div>
     </div></div>
@@ -22312,16 +22334,16 @@ function _fdSet(k, v) {
 }
 function _fdDelete() {
   const it = _fdItem(); if (!it || !canEdit() || !confirm(`'${it.name}'을(를) 삭제할까요?`)) return;
-  it.deleted = true; _fdSave(it); _fdClose();
+  it.deleted = true; _fdSave(it); if (it.deliveryDate) { it.bought = false; _fdSyncDelivery(it); it.bought = true; } _fdClose();
   showToastMessage(_ti('check') + '삭제했어요');
 }
 function _fdToggleBought() {
   const it = _fdItem(); if (!it) return;
   it.bought = !it.bought; it.boughtAt = it.bought ? Date.now() : null;
-  _fdSave(it); _fdRender();
+  _fdSave(it); if (it.deliveryDate) _fdSyncDelivery(it); _fdRender();
   showToastMessage(_ti('check') + (it.bought ? '구매완료로 표시했어요' : '구매완료 표시를 해제했어요'));
 }
-async function _fdAddImgs(input) {
+async function _fdAddImgs(input, order) {
   const it = _fdItem(), files = [...input.files]; input.value = ''; if (!it || !files.length) return;
   if (!state.loggedIn) { requireAccount(() => {}, '사진을 저장하려면 로그인이 필요해요'); return; }
   const proj = getProject();
@@ -22338,11 +22360,38 @@ async function _fdAddImgs(input) {
         const snap = await _fbStorage.ref(`styleImages/${proj.cloudId || proj.id}/furni_${it.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`).put(_dataUrlToBlob(dataUrl), { contentType: 'image/jpeg' });
         url = await snap.ref.getDownloadURL();
       }
-      if (!it.imageUrl) it.imageUrl = url; else it.images = [...(it.images || []), url];
+      if (order) it.orderImgs = [...(it.orderImgs || []), url];
+      else if (!it.imageUrl) it.imageUrl = url; else it.images = [...(it.images || []), url];
     } catch (e) { console.error('[furni img]', e); showToastMessage('사진 올리기 실패: ' + (e.code || e.message)); }
   }
   _fdSave(it); _fdRender();
   showToastMessage(_ti('check') + '사진을 추가했어요');
+}
+function _fdDelOrderImg(k) {
+  const it = _fdItem(); if (!it || !canEdit() || !confirm('이 주문내역 사진을 삭제할까요?')) return;
+  it.orderImgs = (it.orderImgs || []).filter((_, i) => i !== k); _fdSave(it); _fdRender();
+}
+// 주문번호·배송일자 저장 — 배송일자는 간트차트 '입주' 단계에 배송 일정(공정)으로 연동
+function _fdOrder(k, v) {
+  const it = _fdItem(); if (!it || !canEdit()) return;
+  v = String(v || '').trim(); if ((it[k] || '') === v) return;
+  it[k] = v; _fdSave(it);
+  if (k === 'deliveryDate') _fdSyncDelivery(it);
+  _fdRender();
+  showToastMessage(_ti('check') + (k === 'deliveryDate' ? (v ? '배송 일정을 간트차트에 추가했어요' : '배송 일정을 뺐어요') : '주문번호를 저장했어요'));
+}
+function _fdSyncDelivery(it) {
+  const proj = getProject(); if (!proj) return;
+  proj.processes = proj.processes || [];
+  const id = 'deliv_' + it.id, d = it.bought ? (it.deliveryDate || '') : '';
+  let p = proj.processes.find(x => x.id === id);
+  if (d) {
+    if (!p) { p = { id, name: '', type: '배송', phase: 'after', company: '', details: [], delivery: true, furnitureId: it.id }; proj.processes.push(p); }
+    Object.assign(p, { name: `${it.name} 배송`, scheduleStart: d, scheduleEnd: d, deleted: false, phases: undefined });
+    delete p.phases;
+  } else if (p) p.deleted = true; else return;
+  p.updatedAt = Date.now(); save();
+  try { if (proj.cloudId) _syncProcessesToCloud(proj); } catch (e) {}
 }
 function _fdDelImg(i) {
   const it = _fdItem(); if (!it || i < 1 || !confirm('이 사진을 삭제할까요?')) return;
