@@ -2492,7 +2492,14 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fcat-txt { flex:1; min-width:0; display:grid; gap:6px; }
 .fcat-txt b { font-size:17px; font-weight:600; color:#111; }
 .fcat-txt small { font-size:13px; color:#6b7684; display:flex; gap:6px; flex-wrap:wrap; }
-.fcat-row em { font-style:normal; font-size:14px; font-weight:600; color:#333; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fcat-row > svg { margin-left:-12px; flex:none; } /* 가격과 꺽쇠를 붙임 */
+.fcat-txt .fcat-pm { display:none; }
+@media (max-width:640px) { /* 모바일: 가격은 카테고리·구매상태 아래 줄로 */
+  .fcat-row > em { display:none; }
+  .fcat-row > svg { margin-left:0; }
+  .fcat-txt .fcat-pm { display:block; font-size:16px; margin-top:2px; }
+}
+.fcat-row em { font-style:normal; font-size:16px; font-weight:600; color:#333; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .fd-order { margin-top:16px; display:grid; gap:10px; padding:16px; border-radius:14px; background:#f6f8fa; }
 .fd-order b { font-size:15px; }
 .fd-order label { display:flex; align-items:center; gap:12px; }
@@ -21326,7 +21333,7 @@ function _renderFurnitureCategoryGrid() {
     return `
       <button class="fcat-row" onclick="_openFurnitureCategoryDetail('${esc(cat)}')">
         <span class="fcat-thumb">${thumb}</span>
-        <span class="fcat-txt"><b>${esc(cat)}</b><small>${meta}${boughtN ? `${sep}<span style="color:#111;">구매완료 ${boughtN}개</span>` : ''}</small></span>
+        <span class="fcat-txt"><b>${esc(cat)}</b><small>${meta}${boughtN ? `${sep}<span style="color:#111;">구매완료 ${boughtN}개</span>` : ''}</small>${sum ? `<em class="fcat-pm">${sum.toLocaleString()}원</em>` : ''}</span>
         ${sum ? `<em>${sum.toLocaleString()}원</em>` : ''}
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b0b8c1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
       </button>`;
