@@ -12318,7 +12318,7 @@ function _vs2ProcState(p, today) {
 }
 function _vs2Phases(proj) {
   const today = _vs2Today();
-  const procs = (proj.processes || []).filter(p => !p.deleted);
+  const procs = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   const list = PROCESS_CATEGORIES.map(c => {
     const ps = procs.filter(p => _getProcPhase(p) === c.id)
       .sort((a, b) => (a.scheduleStart || '9999').localeCompare(b.scheduleStart || '9999'));
@@ -12343,7 +12343,7 @@ function _vs2RenderOverview() {
   const totalAll = total + (proj.costExcludeFurniture ? 0 : furn);
   const e = _estGet(proj), c = e ? _estCalc(e) : null;
   const f = proj.form || {};
-  const _today = _vs2Today(), _ps = (proj.processes || []).filter(p => !p.deleted);
+  const _today = _vs2Today(), _ps = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   const progress = _ps.length ? Math.round(_ps.filter(p => _vs2ProcState(p, _today) === 'done').length / _ps.length * 100) : 0;
   const period = f.startDate ? `${_vs2Fmt(f.startDate)} - ${f.endDate ? _vs2Fmt(f.endDate) : '미정'}` : '미정';
   // 단계별 공사비 (플래닝 / 구조공사 / 마감공사)
@@ -12674,7 +12674,7 @@ function _gtNoise(k) { const z = (getProject().scheduleNoise || [])[k]; if (z) s
 function _vs2RenderTimeline() {
   const el = document.getElementById('vs2-timeline'); const proj = getProject(); if (!el || !proj) return;
   const today = _vs2Today();
-  const procs = (proj.processes || []).filter(p => !p.deleted);
+  const procs = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   if (!procs.length) {
     el.innerHTML = `<div class="vs2-h">공정 0</div><div style="text-align:center;padding:40px 0;color:#aaa;font-size:14px;">아직 공정이 없어요<br>공사 범위에 맞는 템플릿을 고르면<br>공정과 일정이 자동으로 채워져요<br><button onclick="openProcTemplates()" style="margin-top:16px;background:#111;color:#fff;border:none;border-radius:12px;padding:12px 24px;font-size:14px;cursor:pointer;font-family:inherit;">공정 템플릿 선택</button></div>`;
     return;
@@ -13056,7 +13056,7 @@ function _tplApply() {
   const sch = t.detail ? _tplDetailSchedule() : _tplSchedule(proj, t.items.filter(([n]) => !_tplOff.has(n)));
   if (t.detail && sch.length) proj.scheduleNoise = PROC_DETAIL_NOISE.map(([o, lv, note]) => ({ date: _tplAddCal(_tplS, o), level: lv, note }));
   if (!sch.length) return;
-  const have = new Set((proj.processes || []).filter(p => !p.deleted).map(p => p.name));
+  const have = new Set((proj.processes || []).filter(p => !p.deleted && !p.delivery).map(p => p.name));
   const add = sch.filter(x => !have.has(x.name)).map((x, i) => ({
     id: 'p_' + (Date.now() + i) + Math.random().toString(36).slice(2, 6),
     name: x.name, type: x.name, scheduleStart: x.s, scheduleEnd: x.e, company: '', details: [],
@@ -13140,7 +13140,7 @@ function _catItems() {
   }).filter(it => !it.hidden && it.name).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
 }
 function _catRecommend(proj) {
-  const procs = new Set((proj.processes || []).filter(p => !p.deleted).map(p => p.name));
+  const procs = new Set((proj.processes || []).filter(p => !p.deleted && !p.delivery).map(p => p.name));
   const h = _catHome(proj);
   const items = _catItems().filter(it => !procs.size || !it.procs.length || it.procs.some(p => procs.has(p)));
   return items.map(it => ({ ...it, n: Math.max(1, it.qty(h.py, h.rooms, h.baths)) }));
@@ -13175,7 +13175,7 @@ function _catRender() {
       <button class="cat-add${added ? ' on' : ''}" ${added || !canEdit() ? 'disabled' : ''} onclick="_catAdd('${it.id}')">${added ? '담음' : '담기'}</button></div>
     </div>`;
   };
-  const procN = (proj.processes || []).filter(p => !p.deleted).length;
+  const procN = (proj.processes || []).filter(p => !p.deleted && !p.delivery).length;
   _ptnSheet(`${_ptnHd('추천 제품')}
     <div class="ptn-body">
       <p class="ptn-lead">${h.py}평 · 방 ${h.rooms} · 욕실 ${h.baths} 기준${procN ? `, 공정 ${procN}개에 맞춘` : ''} 추천이에요.<br>수량은 참고용이에요. 실측 후 조정하세요.</p>
@@ -15214,7 +15214,7 @@ function _loadInfoView() {
   const companiesList = document.getElementById('iv-companies-list');
   if (companiesCard && companiesList) {
     const compMap = new Map();
-    (proj.processes || []).filter(p => !p.deleted).forEach(p => {
+    (proj.processes || []).filter(p => !p.deleted && !p.delivery).forEach(p => {
       if (p.company) {
         if (!compMap.has(p.company)) {
           const cId = p.companyData?.contractorId || p.companyData?.id || '';
@@ -16633,7 +16633,7 @@ function _estRelink(proj) {
 }
 function _estMatchProc(proj, gname) {
   const k = _estNormName(gname), alias = EST_ALIAS[k] || '';
-  const procs = (proj.processes || []).filter(p => !p.deleted);
+  const procs = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   const cand = (p) => _estNormName(p.type || p.name);
   return procs.find(p => cand(p) === k || (alias && cand(p) === alias)) ||
          procs.find(p => { const c = cand(p); return c && (k.includes(c) || c.includes(k) || (alias && (alias.includes(c) || c.includes(alias)))); }) || null;
@@ -17452,7 +17452,7 @@ function _estCreate(importXlsx) {
 // 공정 탭의 공정들을 견적 공정으로 불러오기(이미 있는 공정은 건너뜀)
 function _estLoadProcesses(proj, silent) {
   const e = proj.estimate; let n = 0;
-  (proj.processes || []).filter(p => !p.deleted).forEach(p => {
+  (proj.processes || []).filter(p => !p.deleted && !p.delivery).forEach(p => {
     if (e.groups.some(g => g.procId === p.id)) return;
     e.groups.push({ id: _estId(), procId: p.id, name: p.name, items: [] }); n++;
   });
@@ -17507,7 +17507,7 @@ function _estCellHtml(g, it, f, val, ph, editable) {
 }
 function _estGroupHtml(g, proj, split, editable) {
   const open = _estOpen.has(g.id);
-  const procs = (proj.processes || []).filter(p => !p.deleted);
+  const procs = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   const linkSel = editable
     ? '<select onchange="_estLink(\'' + g.id + '\',this.value)" onclick="event.stopPropagation()" style="font-size:13px;border:1px solid #e5e5ec;border-radius:999px;padding:5px 10px;background:#fff;color:#555;max-width:150px;"><option value="">공정 미연결</option>' + procs.map(p => '<option value="' + p.id + '"' + (p.id === g.procId ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>'
     : (g.procId ? '<span class="est-chip">공정 연동</span>' : '');
@@ -20147,7 +20147,7 @@ function _ptnPrice(partner, k, f) {
 function _ptnAddDays(d, n) { if (!d) return ''; const x = new Date(d + 'T00:00:00'); x.setDate(x.getDate() + n); return _tplYmd(x); }
 // 공정 일정에서 알맞은 신청일 제안
 function _ptnSuggestDate(proj, k) {
-  const f = proj.form || {}, procs = (proj.processes || []).filter(p => !p.deleted);
+  const f = proj.form || {}, procs = (proj.processes || []).filter(p => !p.deleted && !p.delivery);
   const st = n => procs.find(p => p.name === n)?.scheduleStart;
   if (k === 'protect') return _ptnAddDays(st('철거') || f.startDate, -14);
   if (k === 'clean') return _ptnAddDays(f.endDate, 1);
