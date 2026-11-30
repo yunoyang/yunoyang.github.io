@@ -12368,7 +12368,7 @@ function _gtPhases(p) {
   return p.scheduleStart ? [{ kind: 'work', label: p.name, start: p.scheduleStart, end: p.scheduleEnd || p.scheduleStart }] : [];
 }
 let _gtCollapsed = new Set();
-const GT_GROUPS = [['planning', '플래닝'], ['structure', '구조공사'], ['finish', '마감공사'], ['after', '입주']];
+const GT_GROUPS = [['planning', '플래닝'], ['structure', '구조공사'], ['finish', '마감공사'], ['after', '입주'], ['delivery', '제품 배송']]; // 제품 배송일은 공정과 별도 카테고리
 function _gtProgress(ph, today) {
   if (ph.some(x => typeof x.progress === 'number')) return Math.round(ph.reduce((t, x) => t + (typeof x.progress === 'number' ? x.progress : _gtProgress([{ ...x, progress: undefined }], today)), 0) / ph.length);
   const s = _vs2D(ph.map(x => x.start).sort()[0]), e = _vs2D(ph.map(x => x.end).sort().at(-1));
@@ -12394,7 +12394,7 @@ function _gtHtml(proj, procs, boxW) {
   // 행 구성: 단계(섹션) 행 + 공종 행 — 섹션은 접기/펴기
   const rows = [];
   GT_GROUPS.forEach(([gid, gl]) => {
-    const rs = all.filter(r => _getProcPhase(r.p) === gid); if (!rs.length) return;
+    const rs = all.filter(r => (r.p.delivery ? 'delivery' : _getProcPhase(r.p)) === gid); if (!rs.length) return;
     rs.forEach((r, i) => { const pal = GT_GROUP_PAL[gid] || GT_GROUP_PAL.structure; _gtAuto[r.p.id] = pal[i % pal.length]; });
     const ph = rs.flatMap(r => r.ph), gs = ph.map(x => x.start).sort()[0], ge = ph.map(x => x.end).sort().at(-1);
     rows.push({ grp: gid, label: gl, s: gs, e: ge, n: rs.length, pct: Math.round(rs.reduce((t, r) => t + _gtProgress(r.ph, today), 0) / rs.length) });
@@ -12476,7 +12476,7 @@ function _gtAddAt(e, a, dw) {
 // ===== 간트 막대 메뉴 (참고 UI: 막대 아래 팝오버 + 하위 메뉴) =====
 const GT_PALETTE = ['#2f80ff', '#4fb0ff', '#3fe0cc', '#7b4dff', '#9a7bff', '#c4b2f7', '#f7826a', '#f99a84', '#f5b5a8', '#6b7684'];
 // 참고 UI 색: 단계(섹션)마다 한 색 계열, 공종마다 진하기를 번갈아
-const GT_GROUP_PAL = { planning: ['#2f80ff', '#4fb0ff', '#3fe0cc'], structure: ['#2f80ff', '#4fb0ff', '#3fe0cc'], finish: ['#7b4dff', '#9a7bff', '#c4b2f7'], after: ['#f7826a', '#f99a84', '#f5b5a8'] };
+const GT_GROUP_PAL = { planning: ['#2f80ff', '#4fb0ff', '#3fe0cc'], structure: ['#2f80ff', '#4fb0ff', '#3fe0cc'], finish: ['#7b4dff', '#9a7bff', '#c4b2f7'], after: ['#f7826a', '#f99a84', '#f5b5a8'], delivery: ['#12b886', '#38d9a9', '#8ce99a'] };
 let _gtAuto = {};
 function _gtPC(p) { return p.color || _gtAuto[p.id] || _gtColor(p.type || p.name); }
 function _gtInk(hex) { const h = (hex || '').replace('#', ''); if (h.length !== 6) return '#fff'; const [r, g, b] = [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)); return (r * 299 + g * 587 + b * 114) / 1000 > 165 ? '#1f2a44' : '#fff'; }
