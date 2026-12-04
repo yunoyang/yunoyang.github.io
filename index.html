@@ -14995,7 +14995,8 @@ function renderCalendar() {
   const proj = getProject(); if (!proj) return;
   const container = document.getElementById('calendar-container'); if (!container) return;
   if (true) { // 일정 탭 = 간트만 (캘린더 삭제)
-    const procs = (proj.processes || []).filter(p => !p.deleted).sort((a, b) => (a.scheduleStart || '9999').localeCompare(b.scheduleStart || '9999'));
+    _cleanDeliveryProcs(proj);
+    const procs = [...(proj.processes || []).filter(p => !p.deleted && !p.delivery), ..._deliveryRows(proj)].sort((a, b) => (a.scheduleStart || '9999').localeCompare(b.scheduleStart || '9999'));
     const f = proj.form || {};
     container.innerHTML = _calViewSeg() + `<div style="padding:4px 16px 24px;">${f.startDate ? `<div style="font-size:13px;color:#6b7684;margin:0 2px 10px;">공사 기간 ${_vs2Fmt(f.startDate)} – ${_vs2Fmt(f.endDate || f.startDate)}</div>` : ''}${_gtHtml(proj, procs, (container.clientWidth || 360) - 32)}</div>`;
     _gtAfter(); return;
@@ -22389,18 +22390,17 @@ function _fdOrder(k, v) {
   _fdRender();
   showToastMessage(_ti('check') + (k === 'deliveryDate' ? (v ? '배송 일정을 간트차트에 추가했어요' : '배송 일정을 뺐어요') : '주문번호를 저장했어요'));
 }
-function _fdSyncDelivery(it) {
-  const proj = getProject(); if (!proj) return;
-  proj.processes = proj.processes || [];
-  const id = 'deliv_' + it.id, d = it.bought ? (it.deliveryDate || '') : '';
-  let p = proj.processes.find(x => x.id === id);
-  if (d) {
-    if (!p) { p = { id, name: '', type: '배송', phase: 'after', company: '', details: [], delivery: true, furnitureId: it.id }; proj.processes.push(p); }
-    Object.assign(p, { name: `${it.name} 배송`, scheduleStart: d, scheduleEnd: d, deleted: false, phases: undefined });
-    delete p.phases;
-  } else if (p) p.deleted = true; else return;
-  p.updatedAt = Date.now(); save();
-  try { if (proj.cloudId) _syncProcessesToCloud(proj); } catch (e) {}
+// 배송 일정은 공정으로 저장하지 않음 — 일정(간트)에서만 제품 데이터로 바로 그림 (기록의 공정 선택 등에 안 나오도록)
+function _fdSyncDelivery(it) { const proj = getProject(); if (proj) _cleanDeliveryProcs(proj); }
+function _deliveryRows(proj) {
+  return (proj.furnitureItems || []).filter(it => it && !it.deleted && it.bought && it.deliveryDate)
+    .map(it => ({ id: 'fdv_' + it.id, name: `${it.name} 배송`, type: '배송', delivery: true, virtual: true, scheduleStart: it.deliveryDate, scheduleEnd: it.deliveryDate, details: [] }));
+}
+// 예전 버전이 공정으로 넣은 배송 일정 정리 (한 번만 실제로 지움)
+function _cleanDeliveryProcs(proj) {
+  const olds = (proj.processes || []).filter(p => p.delivery && !p.deleted); if (!olds.length) return;
+  const now = Date.now(); olds.forEach(p => { p.deleted = true; p.updatedAt = now; });
+  save(); try { if (proj.cloudId) _syncProcessesToCloud(proj); } catch (e) {}
 }
 function _fdDelImg(i) {
   const it = _fdItem(); if (!it || i < 1 || !confirm('이 사진을 삭제할까요?')) return;
