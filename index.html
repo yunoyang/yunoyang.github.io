@@ -2545,6 +2545,18 @@ button.pw-row:disabled { cursor:default; }
 .pe-row i { width:10px; height:10px; border-radius:3px; flex:none; } .pe-row b { flex:none; } .pe-row span { flex:1; color:#6b7684; font-size:13px; } .pe-row em { font-style:normal; font-weight:700; font-variant-numeric:tabular-nums; font-size:13px; }
 .pe-note { font-size:12px; color:#8b95a1; line-height:1.5; }
 .pw-hd { display:flex; align-items:baseline; gap:8px; margin-bottom:8px; } .pw-hd b { font-size:18px; } .pw-hd small { color:#8b95a1; font-size:13px; }
+.pr-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; padding-top:10px; }
+.pr-grid button, .pr-add { aspect-ratio:1; border-radius:10px; overflow:hidden; border:none; padding:0; background:#f2f4f6; cursor:pointer; }
+.pr-grid img { width:100%; height:100%; object-fit:cover; display:block; }
+.pr-add { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border:1.5px dashed #c9cfd6; background:#fff; color:#8b95a1; font-size:22px; }
+.pr-add span { font-size:12px; }
+#pr-viewer { position:fixed; inset:0; z-index:10050; background:rgba(0,0,0,.92); display:flex; flex-direction:column; }
+.prv-hd { display:flex; align-items:center; justify-content:space-between; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; color:#fff; font-size:14px; }
+.prv-hd button { background:none; border:none; color:#fff; font-size:16px; padding:8px; cursor:pointer; font-family:var(--font); }
+.prv-body { flex:1; position:relative; display:flex; align-items:center; justify-content:center; overflow:auto; padding-bottom:env(safe-area-inset-bottom); }
+.prv-body img { max-width:100%; max-height:100%; object-fit:contain; }
+.prv-nav { position:absolute; top:50%; transform:translateY(-50%); width:44px; height:44px; border-radius:50%; border:none; background:rgba(255,255,255,.18); color:#fff; font-size:28px; cursor:pointer; }
+.prv-nav.l { left:10px; } .prv-nav.r { right:10px; }
 .pw-row { display:flex; align-items:center; gap:12px; padding:11px 2px; border-top:1px solid #f2f3f5; font-size:14px; }
 .pw-row b { width:26px; height:26px; border-radius:8px; background:#fff3e8; color:#e8731a; display:flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
 .pw-row span { flex:1; color:#6b7684; } .pw-row em { font-style:normal; font-weight:700; color:#111; font-variant-numeric:tabular-nums; }
@@ -17373,6 +17385,63 @@ function _planElevOpen(rid, i) {
       ${rows ? `<div class="pe-list">${rows}</div>` : '<div class="pe-sub">이 벽에는 문·창·콘센트 정보가 없어요.</div>'}
       <div class="pe-note">${esc((_planElev && _planElev.note) || '')}. 시공 전 현장 실측으로 확인하세요.</div></div>`);
 }
+// ===== 평면도 구역별 사진: proj.planRoomImgs = { [roomId]: [{id,url,at,by,deleted?}] } =====
+function _prImgs(rid) { return ((getProject()?.planRoomImgs || {})[rid] || []).filter(x => x && !x.deleted); }
+function _prImgCard(r) {
+  const imgs = _prImgs(r.id), ed = canEdit();
+  return `<div class="pv-card pr-card"><div class="pw-hd"><b>${esc(r.name)} 사진</b><small>${imgs.length ? imgs.length + '장' : '현장·참고 사진을 올려 두세요'}</small></div>
+    <div class="pr-grid">${imgs.map((x, k) => `<button onclick="_prView('${r.id}',${k})"><img src="${esc(x.url)}" loading="lazy" alt=""></button>`).join('')}
+    ${ed ? `<label class="pr-add">＋<span>사진 추가</span><input type="file" accept="image/*" multiple style="display:none" onchange="_prUpload('${r.id}', this)"></label>` : ''}</div></div>`;
+}
+async function _prUpload(rid, input) {
+  const files = [...input.files]; input.value = ''; const proj = getProject(); if (!files.length || !proj || !canEdit()) return;
+  if (!state.loggedIn) { requireAccount(() => {}, '사진을 저장하려면 로그인이 필요해요'); return; }
+  showToastMessage(`사진 ${files.length}장 올리는 중…`, 6000);
+  const ok = await _initFirebase(); if (ok) await _waitForFirebaseUser(4000);
+  const add = [];
+  for (const f of files) {
+    try {
+      const raw = await new Promise((res, rej) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = rej; rd.readAsDataURL(f); });
+      const dataUrl = await _compressMeetingImg(raw, 1800, 0.84) || raw;
+      if (!ok || !_fbStorage) throw new Error('저장소 연결 실패');
+      const snap = await _fbStorage.ref(`styleImages/${(proj.cloudId || proj.id || 'local').replace(/[^a-zA-Z0-9_-]/g, '_')}/plan_${rid}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`).put(_dataUrlToBlob(dataUrl), { contentType: 'image/jpeg' });
+      const now = Date.now();
+      add.push({ id: 'pri_' + now + Math.random().toString(36).slice(2, 5), url: await snap.ref.getDownloadURL(), at: now, updatedAt: now, by: state.user?.email || '' });
+    } catch (e) { console.error('[plan img]', e); showToastMessage('사진 올리기 실패: ' + (e.code || e.message)); }
+  }
+  if (!add.length) return;
+  proj.planRoomImgs = proj.planRoomImgs || {};
+  proj.planRoomImgs[rid] = [...(proj.planRoomImgs[rid] || []), ...add];
+  save(); _renderPlanView(true); _prSync(proj);
+  showToastMessage(_ti('check') + '사진을 추가했어요');
+}
+// 동시 편집 대응: 트랜잭션으로 구역별 id 병합 (삭제는 deleted 표시라 되살아나지 않음)
+async function _prSync(proj) {
+  if (!proj?.cloudId) return; const ok = await _initFirebase(); if (!ok || !_db) return;
+  const ref = _db.collection('vb_projects').doc(proj.cloudId);
+  try {
+    const merged = await _db.runTransaction(async tx => {
+      const m = _prMerge(proj.planRoomImgs, (await tx.get(ref)).data()?.projectData?.planRoomImgs);
+      tx.update(ref, { 'projectData.planRoomImgs': m, 'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(), 'meta.updatedBy': state.user?.email || '', 'meta.updatedBySessionId': _sessionId });
+      return m;
+    });
+    proj.planRoomImgs = merged; localStorage.setItem('vibespace', JSON.stringify(state));
+    if (document.getElementById('plan-view')?.innerHTML) _renderPlanView(true);
+  } catch (e) { console.warn('[plan img sync]', e); }
+}
+function _prView(rid, k) {
+  const imgs = _prImgs(rid), x = imgs[k]; if (!x) return;
+  document.getElementById('pr-viewer')?.remove();
+  const ov = document.createElement('div'); ov.id = 'pr-viewer';
+  ov.innerHTML = `<div class="prv-hd"><button onclick="document.getElementById('pr-viewer').remove()" aria-label="닫기">✕</button><span>${k + 1} / ${imgs.length}</span>${canEdit() ? `<button onclick="_prDel('${rid}','${x.id}')">삭제</button>` : '<i></i>'}</div>
+    <div class="prv-body">${k > 0 ? `<button class="prv-nav l" onclick="_prView('${rid}',${k - 1})">‹</button>` : ''}<img src="${esc(x.url)}" alt="">${k < imgs.length - 1 ? `<button class="prv-nav r" onclick="_prView('${rid}',${k + 1})">›</button>` : ''}</div>`;
+  document.body.appendChild(ov);
+}
+function _prDel(rid, id) {
+  const proj = getProject(), x = ((proj?.planRoomImgs || {})[rid] || []).find(i => i.id === id); if (!x || !canEdit() || !confirm('이 사진을 삭제할까요?')) return;
+  x.deleted = true; x.updatedAt = Date.now(); save();
+  document.getElementById('pr-viewer')?.remove(); _renderPlanView(true); _prSync(proj);
+}
 function _renderPlanView(keepScroll) {
   const ov = document.getElementById('plan-view'), pm = _planGet(getProject()); if (!ov || !pm) return;
   const bodyScroll = keepScroll ? (ov.querySelector('.pv-body') || {}).scrollTop : 0;
@@ -17402,6 +17471,7 @@ function _renderPlanView(keepScroll) {
     </div>
     <div class="pv-right">
       ${r ? `<div class="pv-card pw-card"><div class="pw-hd"><b>${esc(r.name)}</b><small>벽 ${r.poly.length}면 · 벽을 누르면 전개도</small></div>${wallList}</div>` : ''}
+      ${r ? _prImgCard(r) : ''}
       <div class="pv-srcnote" style="font-size:12px;color:#999;line-height:1.6;padding:0 4px;">${exact ? '치수는 ' + esc(src) + '. 실제 현장과 ±30mm 정도 차이가 날 수 있어요.' : '치수는 ' + esc(src) + '이라 벽 두께만큼 실제보다 커요. 실측값 입력 기능이 곧 추가돼요.'}</div>
     </div>
   </div>`;
@@ -18084,6 +18154,15 @@ function _fpDropOrphanEdited(p) {
 }
 
 // styleImages: room별 URL 기준 합집합 (로컬 전용/미동기화 이미지 보존)
+// 평면도 구역별 사진 병합: 구역마다 id 합집합, 같은 id는 updatedAt 최신 (삭제는 deleted 표시)
+function _prMerge(a, b) {
+  a = a || {}; b = b || {}; const m = {};
+  new Set([...Object.keys(a), ...Object.keys(b)]).forEach(k => {
+    const by = {}; [...(b[k] || []), ...(a[k] || [])].forEach(x => { if (x && x.id && (!by[x.id] || (x.updatedAt || 0) > (by[x.id].updatedAt || 0))) by[x.id] = x; });
+    m[k] = Object.values(by).sort((p, q) => (p.at || 0) - (q.at || 0));
+  });
+  return m;
+}
 function _mergeStyleImagesObj(localImgs, cloudImgs) {
   localImgs = localImgs || {};
   cloudImgs = cloudImgs || {};
@@ -18220,6 +18299,7 @@ function _mergeLocalPreserve(cp, localProjs) {
   // 매번 한두 곳씩 누락되는 게 반복되는 버그의 근본 원인이었음).
   merged.deletedStyleUrls = _mergeStyleDelUrls(local.deletedStyleUrls, cp.deletedStyleUrls);
   merged.styleImages = _mergeStyleImagesObj(local.styleImages, cp.styleImages);
+  merged.planRoomImgs = _prMerge(local.planRoomImgs, cp.planRoomImgs);
   merged.styleRoomDels = _mergeRoomDels(local.styleRoomDels, cp.styleRoomDels);
   merged.styleRooms = _mergeStyleRoomsArr(local.styleRooms, cp.styleRooms, merged.styleRoomDels);
   merged.contentLinks = _mergeListById(local.contentLinks, cp.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
@@ -18526,6 +18606,7 @@ function _syncProjToCloud(proj) {
     { const _p = _mergeEstimate(proj.planModel, _planDec(cloudData.planModel)); if (_p) projData.planModel = _planEnc(_p); if (proj.planSeeded || cloudData.planSeeded) projData.planSeeded = true; }
     projData.deletedStyleUrls = proj.deletedStyleUrls = _mergeStyleDelUrls(proj.deletedStyleUrls, cloudData.deletedStyleUrls);
     projData.styleImages = _mergeStyleImagesObj(proj.styleImages, cloudData.styleImages);
+    projData.planRoomImgs = _prMerge(proj.planRoomImgs, cloudData.planRoomImgs);
     projData.styleRoomDels = proj.styleRoomDels = _mergeRoomDels(proj.styleRoomDels, cloudData.styleRoomDels);
     projData.styleRooms = _mergeStyleRoomsArr(proj.styleRooms, cloudData.styleRooms, proj.styleRoomDels);
     // meetings도 read-merge-write 필요 — 안 그러면 이 함수가 다른 저장 액션(공정/가구/도면 등)
@@ -18977,6 +19058,7 @@ function _startCollabListener(cloudId) {
     // 규칙을 공유하므로, 병합 로직을 한 곳만 고치면 세 경로 모두에 동시 적용된다.
     proj.deletedStyleUrls = _mergeStyleDelUrls(localDelStyleUrls, remote.deletedStyleUrls);
     proj.styleImages = _mergeStyleImagesObj(localImages, remote.styleImages);
+    proj.planRoomImgs = _prMerge(proj.planRoomImgs, remote.planRoomImgs);
     proj.styleRoomDels = _mergeRoomDels(localRoomDels, remote.styleRoomDels);
     proj.styleRooms = _mergeStyleRoomsArr(localStyleRooms, remote.styleRooms, proj.styleRoomDels);
     proj.contentLinks = _mergeListById(localContentLinks, remote.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
