@@ -18995,6 +18995,9 @@ function _startCollabListener(cloudId) {
     const localSpec = proj.specData;
     const localFpv = proj.fpVersions, localFpCur = proj.fpCurrent; // 도면 버전 보존
     const localDocs = proj.docFiles; // 자료 보존
+    // 평면도 구역별 사진 보존 — 아래 Object.assign(remote)가 먼저 덮어쓴 뒤 _prMerge(proj, remote)를
+    // 하면 사실상 remote∪remote라, 아직 클라우드에 못 올린 로컬 사진 추가/삭제(deleted 표시)가 유실됨
+    const localPlanRoomImgs = proj.planRoomImgs;
     const localPlan = proj.planModel, localPlanSeeded = proj.planSeeded; // 도면 정보 보존
     // 삭제 기록 보존 — 아래 Object.assign(remote)가 덮어쓰면 아직 클라우드에 못 올린 삭제가 유실됨
     const localDelProcIds = proj.deletedProcIds, localDelStyleUrls = proj.deletedStyleUrls, localRoomDels = proj.styleRoomDels;
@@ -19058,7 +19061,7 @@ function _startCollabListener(cloudId) {
     // 규칙을 공유하므로, 병합 로직을 한 곳만 고치면 세 경로 모두에 동시 적용된다.
     proj.deletedStyleUrls = _mergeStyleDelUrls(localDelStyleUrls, remote.deletedStyleUrls);
     proj.styleImages = _mergeStyleImagesObj(localImages, remote.styleImages);
-    proj.planRoomImgs = _prMerge(proj.planRoomImgs, remote.planRoomImgs);
+    proj.planRoomImgs = _prMerge(localPlanRoomImgs, remote.planRoomImgs);
     proj.styleRoomDels = _mergeRoomDels(localRoomDels, remote.styleRoomDels);
     proj.styleRooms = _mergeStyleRoomsArr(localStyleRooms, remote.styleRooms, proj.styleRoomDels);
     proj.contentLinks = _mergeListById(localContentLinks, remote.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
