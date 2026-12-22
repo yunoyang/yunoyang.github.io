@@ -9015,6 +9015,7 @@ function _avatarColor(str) {
 }
 function doLogout() {
   _notifStop();
+  _stopCollabListeners();
   const _outEmail = String(state.user?.email || '').toLowerCase();
   state.loggedIn = false;
   state.guest = false;
@@ -17795,7 +17796,8 @@ function trackUserLogin(user) {
 // ===================================
 
 let _fbLoaded = false, _fbLoadPromise = null;
-let _fbApp = null, _db = null, _fbStorage = null, _collabUnsub = null;
+let _fbApp = null, _db = null, _fbStorage = null;
+const _collabUnsubs = new Map(); // cloudId -> unsubscribe (프로젝트마다 실시간 구독 1개)
 
 function _loadFirebaseSDK() {
   if (_fbLoaded) return Promise.resolve(true);
@@ -18947,10 +18949,14 @@ function _fixEncodedName(name) {
   return name;
 }
 
+// 구독은 프로젝트별로 유지 — 예전엔 전역 변수 하나에만 담아 새 구독이 이전 구독을 끊었는데, 호출부는
+// 모든 프로젝트를 돌며 부르므로 클라우드 프로젝트가 2개 이상이면 마지막 것만 실시간 갱신되고
+// 정작 화면에 열린 프로젝트는 새로고침 전까지 협업자의 변경을 받지 못했음
+function _stopCollabListeners() { _collabUnsubs.forEach(unsub => unsub()); _collabUnsubs.clear(); }
 function _startCollabListener(cloudId) {
-  if (_collabUnsub) { _collabUnsub(); _collabUnsub = null; }
-  if (!_db) return;
-  _collabUnsub = _db.collection('vb_projects').doc(cloudId).onSnapshot(snap => {
+  if (!_db || !cloudId) return;
+  if (_collabUnsubs.has(cloudId)) { _collabUnsubs.get(cloudId)(); _collabUnsubs.delete(cloudId); }
+  _collabUnsubs.set(cloudId, _db.collection('vb_projects').doc(cloudId).onSnapshot(snap => {
     if (!snap.exists) return;
     // 서버 확정 전 로컬 낙관적(pending) 쓰기 echo는 건너뜀 — 이 시점의 스냅샷은
     // 아직 다른 병합 함수(_syncProcessesToCloud 등)가 진행 중일 수 있어, 여기서
@@ -19048,8 +19054,10 @@ function _startCollabListener(cloudId) {
         }
       }
     });
-    localStorage.setItem('vibespace', JSON.stringify(state));
+    // (여기서 localStorage에 저장하지 않음 — 아직 아래 필드들이 병합 전이고, 용량 초과 예외가 나면
+    // 병합이 중단돼 미동기화 로컬 사진·기록이 remote 값으로 덮인 채 남았음. 저장은 병합이 끝난 뒤 한 번만)
     _MIdb.loadAll().then(() => {
+      if (getProject() !== proj) return; // 화면에 열린 프로젝트가 아니면 데이터만 갱신
       renderMeetingTab();
       // 상세 화면이 열려 있고 현재 기록이 업데이트된 경우 자동 갱신
       if (_currentMeetingId) {
@@ -19078,12 +19086,13 @@ function _startCollabListener(cloudId) {
     proj.specData = _specMerge(localSpec, remote.specData);
     proj.fpCurrent = _fpvMergeCur(localFpCur, remote.fpCurrent);
     { const _p = _mergeEstimate(localPlan, _planDec(remote.planModel)); if (_p) proj.planModel = _p; if (localPlanSeeded || remote.planSeeded) proj.planSeeded = true; }
-    localStorage.setItem('vibespace', JSON.stringify(state));
+    try { localStorage.setItem('vibespace', JSON.stringify(state)); } catch(e) { console.warn('[collabListener] 로컬 저장 실패:', e.name); }
+    if (getProject() !== proj) return; // 화면에 열린 프로젝트가 아니면 데이터만 갱신 (참여자 표시가 다른 프로젝트 것으로 바뀌는 것 방지)
     renderAll();
     _refreshProcDetailIfOpen(); // 공정 상세 화면이 열려 있으면 공정기록·체크리스트 사진도 실시간 반영
     updateCollabIndicator(meta.collaborators || [], meta.owner);
     updateCollabMenuBadge();
-  });
+  }));
 }
 
 // ===== COLLAB INDICATOR =====
