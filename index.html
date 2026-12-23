@@ -7254,6 +7254,7 @@ function save() {
     // 편집자/뷰어(오너 아님)는 공정 기록·체크리스트만 별도로 Firestore에 반영 — 전체 덮어쓰기 방지
     // (뷰어도 공정기록 작성은 허용되는 액션이라 sync 대상에 포함)
     _syncProcessesToCloud(proj);
+    _syncFormSoon(proj); // 편집자가 고친 공사정보
   }
 }
 let toastTimer = null;
@@ -13080,6 +13081,7 @@ function _tplApply() {
   f.startDate = _tplS;
   const _last = sch.map(x => x.e).sort().at(-1);
   if (!_tplE || _tplE < _last) f.endDate = _last; else f.endDate = _tplE;
+  _formMark(proj);
   save(); try { if (proj.cloudId) _syncProcessesToCloud(proj); } catch (e) {}
   _tplClose(); renderAll();
   showToastMessage(_ti('check') + `공정 ${add.length}개와 일정을 추가했어요`);
@@ -15115,6 +15117,7 @@ function onSizeChange() {
 function saveFormData() {
   const proj = getProject(); if (!proj) return;
   const f = proj.form;
+  const before = JSON.stringify([proj.name, f, proj.floorplanLink]);
   const pname = document.getElementById('f-project-name')?.value.trim();
   if (pname) { proj.name = pname; const el = document.getElementById('current-project-name'); if (el) el.textContent = pname; }
   const typeRadio = document.querySelector('input[name="f-type"]:checked');
@@ -15133,6 +15136,7 @@ function saveFormData() {
   f.addressDetail = document.getElementById('f-address-detail').value;
   const fpLinkIn = document.getElementById('f-floorplan-link'); // 입력란 제거됨 — 있을 때만 갱신(기존 링크 보존)
   if (fpLinkIn) proj.floorplanLink = fpLinkIn.value.trim();
+  if (JSON.stringify([proj.name, f, proj.floorplanLink]) !== before) _formMark(proj);
   save();
 }
 
@@ -18146,6 +18150,57 @@ function _mergeFpSlots(localImgs, cloudImgs, localAt, cloudAt) {
     return li || (!_isRecentlyDeletedFloorplanUrl(ci) ? ci : null) || null;
   });
 }
+// 편집 도면(floorplanEditedImage(s)): 슬롯별로 마지막 변경(편집 저장 floorplanEditedAt 또는 원본 교체·삭제
+// floorplanSlotAt)이 더 최신인 쪽을 채택. 예전엔 무조건 로컬 우선이라 협업자가 다시 편집한 도면이 옛 편집본을
+// 가진 기기에 반영되지 않았고, 그 기기의 sync가 옛 편집본(또는 빈 값)으로 클라우드를 되돌렸음
+function _mergeFpEdited(local, cloud, forCloud) {
+  const at = p => _mergeFpSlotAt(p?.floorplanEditedAt, p?.floorplanSlotAt);
+  const list = p => [0, 1, 2].map(i => p?.floorplanEditedImages?.[i] || (i === 0 ? p?.floorplanEditedImage : null) || null);
+  const lt = at(local), ct = at(cloud), ci = list(cloud);
+  // 클라우드에 쓸 때는 업로드 실패로 이 기기에만 남은 base64 제외 (같은 시각이면 클라우드 값 유지)
+  const li = list(local).map(u => (forCloud && u && u.startsWith('data:')) ? null : u);
+  const imgs = [0, 1, 2].map(i => lt[i] > ct[i] ? li[i] : ct[i] > lt[i] ? ci[i] : (li[i] || ci[i]));
+  return { floorplanEditedImages: imgs, floorplanEditedImage: imgs[0], floorplanEditedAt: _mergeFpSlotAt(local?.floorplanEditedAt, cloud?.floorplanEditedAt) };
+}
+// 공사정보(이름·form·3D 링크): formUpdatedAt이 최신인 쪽을 통째로 채택. 시각이 같으면(기록 없는 기존 데이터)
+// 기존 정책대로 오너 전체 sync는 로컬, 새로고침·실시간 리스너는 클라우드
+function _formMark(proj) { if (proj && canEdit()) proj.formUpdatedAt = Date.now(); }
+function _formFields(p) {
+  const out = {};
+  ['name', 'form', 'floorplanLink', 'formUpdatedAt'].forEach(k => { if (p?.[k] !== undefined) out[k] = p[k]; });
+  return out;
+}
+function _mergeFormFields(local, cloud, tieLocal) {
+  const lt = local?.formUpdatedAt || 0, ct = cloud?.formUpdatedAt || 0;
+  return _formFields(lt > ct || (lt === ct && tieLocal) ? local : cloud);
+}
+// 편집자의 공사정보 저장 — save()는 편집자의 공정만 올려서, 편집자가 고친 이름·기간·주소·메모가 클라우드에
+// 반영되지 않고 다음 스냅샷/새로고침 때 옛 값으로 되돌아갔음. save()마다 불리므로 입력이 멈춘 뒤 한 번만 전송
+const _formSyncedAt = new Map(), _formSyncTimers = new Map(); // cloudId -> formUpdatedAt / timer
+function _syncFormSoon(proj) {
+  if (!proj?.cloudId || !proj.formUpdatedAt || proj.myRole !== '편집자') return;
+  if ((_formSyncedAt.get(proj.cloudId) || 0) >= proj.formUpdatedAt) return;
+  clearTimeout(_formSyncTimers.get(proj.cloudId));
+  _formSyncTimers.set(proj.cloudId, setTimeout(() => _syncFormToCloud(proj), 500));
+}
+async function _syncFormToCloud(proj) {
+  const ok = await _initFirebase(); if (!ok || !_db) return;
+  const mine = JSON.parse(JSON.stringify(_formFields(proj)));
+  const ref = _db.collection('vb_projects').doc(proj.cloudId);
+  try {
+    await _db.runTransaction(async tx => {
+      const cloud = (await tx.get(ref)).data()?.projectData;
+      if (!cloud || (cloud.formUpdatedAt || 0) >= mine.formUpdatedAt) return; // 클라우드가 더 최신
+      const upd = { 'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(), 'meta.updatedBy': state.user?.email || '', 'meta.updatedBySessionId': _sessionId };
+      Object.entries(mine).forEach(([k, v]) => { upd['projectData.' + k] = v; });
+      tx.update(ref, upd);
+    });
+    _formSyncedAt.set(proj.cloudId, mine.formUpdatedAt);
+  } catch (e) {
+    console.error('[formSync] ❌', e.code, e.message);
+    showToastMessage('⚠️ 공사정보 동기화 실패' + (e.code ? ' (' + e.code + ')' : '') + ' — 다른 기기에 반영되지 않았습니다');
+  }
+}
 // 다른 기기에서 지운 슬롯의 편집본도 함께 정리 — 안 그러면 원본만 사라지고 편집본이 남아 다시 올라감
 function _fpDropOrphanEdited(p) {
   (p.floorplanImages || []).forEach((img, i) => {
@@ -18326,12 +18381,8 @@ function _mergeLocalPreserve(cp, localProjs) {
   merged.fpCurrent = _fpvMergeCur(local.fpCurrent, cp.fpCurrent);
   const _pm = _mergeEstimate(local.planModel, _planDec(cp.planModel)); if (_pm) merged.planModel = _pm;
   if (local.planSeeded || cp.planSeeded) merged.planSeeded = true;
-  // 도면: 클라우드 우선 (base64 직접 저장 방식으로 변경됨)
-  if (local.floorplanEditedImage) merged.floorplanEditedImage = local.floorplanEditedImage;
-  if (Array.isArray(local.floorplanEditedImages) && local.floorplanEditedImages.some(Boolean)) {
-    const cloudEdited = Array.isArray(cp.floorplanEditedImages) ? cp.floorplanEditedImages : [];
-    merged.floorplanEditedImages = local.floorplanEditedImages.map((lImg, i) => lImg || cloudEdited[i] || null);
-  }
+  Object.assign(merged, _mergeFormFields(local, cp, false));
+  Object.assign(merged, _mergeFpEdited(local, cp));
   // floorplanImages: 슬롯별 로컬 우선 머지 (_syncProjToCloud/_startCollabListener와 동일 정책)
   // 예전에는 "클라우드에 이미지가 하나라도 있으면 로컬 배열 전체를 버리는" all-or-nothing
   // 방식이었는데, 이는 styleImages에서 겪었던 것과 동일한 버그 패턴 — 로컬에만 있는(아직
@@ -18617,7 +18668,9 @@ function _syncProjToCloud(proj) {
     projData.meetings = _mergeListById(proj.meetings, cloudData.meetings, { sortByTsDesc: true, type: 'meeting' });
     // floorplanImages: 슬롯별 로컬 우선 머지 (_startCollabListener와 동일 정책) — 그냥 덮어쓰면
     // 협업자가 다른 슬롯에 방금 올린 도면이 오너의 전체 sync로 통째로 사라질 수 있음
+    Object.assign(projData, JSON.parse(JSON.stringify(_mergeFormFields(proj, cloudData, true))));
     {
+      Object.assign(projData, _mergeFpEdited(proj, cloudData, true));
       projData.floorplanImages = _mergeFpSlots(proj.floorplanImages, cloudData.floorplanImages, proj.floorplanSlotAt, cloudData.floorplanSlotAt);
       projData.floorplanSlotAt = _mergeFpSlotAt(proj.floorplanSlotAt, cloudData.floorplanSlotAt);
       projData.floorplanImage = projData.floorplanImages.find(Boolean) || (projData.floorplanSlotAt.some(Boolean) ? null : projData.floorplanImage) || null;
@@ -18838,16 +18891,15 @@ async function _syncFloorplanToCloud(proj) {
     const mergedFpImgs = _mergeFpSlots(proj.floorplanImages, cloudPd.floorplanImages, proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
     const mergedFpImage = mergedFpImgs.find(Boolean) || null;
     const mergedSlotAt = _mergeFpSlotAt(proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
-    const edited = { floorplanImages: mergedFpImgs, floorplanSlotAt: mergedSlotAt, floorplanEditedImage: proj.floorplanEditedImage, floorplanEditedImages: [...(proj.floorplanEditedImages || [])] };
+    const edited = { floorplanImages: mergedFpImgs, floorplanSlotAt: mergedSlotAt, ..._mergeFpEdited(proj, cloudPd, true) };
     _fpDropOrphanEdited(edited);
-    const editedImage = (edited.floorplanEditedImage && edited.floorplanEditedImage.startsWith('data:')) ? null : (edited.floorplanEditedImage || null);
-    const editedImages = edited.floorplanEditedImages.map(img => (img && img.startsWith('data:')) ? null : img);
     await _db.collection('vb_projects').doc(proj.cloudId).update({
       'projectData.floorplanImages': mergedFpImgs,
       'projectData.floorplanImage': mergedFpImage,
       'projectData.floorplanSlotAt': mergedSlotAt,
-      'projectData.floorplanEditedImage': editedImage,
-      'projectData.floorplanEditedImages': editedImages,
+      'projectData.floorplanEditedImage': edited.floorplanEditedImage || null,
+      'projectData.floorplanEditedImages': edited.floorplanEditedImages,
+      'projectData.floorplanEditedAt': edited.floorplanEditedAt,
       'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
       'meta.updatedBy': state.user?.email || '',
       'meta.updatedBySessionId': _sessionId,
@@ -18986,9 +19038,10 @@ function _startCollabListener(cloudId) {
     }
     const localImages = proj.styleImages || {};
     const localFloorplan = proj.floorplanImage; // 도면 보존
-    const localFloorplanEdited = proj.floorplanEditedImage; // 편집 도면 보존
+    // 편집 도면·공사정보 보존 (아래 Object.assign(remote)가 덮어쓰기 전에 복사)
+    const localFpEdited = { floorplanEditedImage: proj.floorplanEditedImage, floorplanEditedImages: proj.floorplanEditedImages, floorplanEditedAt: proj.floorplanEditedAt, floorplanSlotAt: proj.floorplanSlotAt };
+    const localForm = _formFields(proj);
     const localFloorplanImages = Array.isArray(proj.floorplanImages) && proj.floorplanImages.some(Boolean) ? proj.floorplanImages : null;
-    const localFloorplanEditedImages = Array.isArray(proj.floorplanEditedImages) && proj.floorplanEditedImages.some(Boolean) ? [...proj.floorplanEditedImages] : null;
     const localContentLinks = proj.contentLinks || []; // contentLinks 보존
     const localStyleRooms = proj.styleRooms || []; // styleRooms(커스텀 공간) 보존
     const localFurnitureItems = proj.furnitureItems || []; // 가구&가전 보존
@@ -19021,11 +19074,8 @@ function _startCollabListener(cloudId) {
     const fixedOwner = meta.owner ? { ...meta.owner, name: _fixEncodedName(meta.owner.name) } : proj.owner;
     Object.assign(proj, remote, { cloudId: proj.cloudId, myRole, collaborators: fixedCollabs, owner: fixedOwner });
     // 도면 보존 — 슬롯별 로컬 우선 머지 (local 非null이면 유지, null이면 cloud 사용)
-    if (localFloorplanEdited) proj.floorplanEditedImage = localFloorplanEdited;
-    if (localFloorplanEditedImages) {
-      const cloudEditedImgs = remote.floorplanEditedImages || [];
-      proj.floorplanEditedImages = localFloorplanEditedImages.map((lImg, i) => lImg || cloudEditedImgs[i] || null);
-    }
+    Object.assign(proj, _mergeFpEdited(localFpEdited, remote));
+    Object.assign(proj, _mergeFormFields(localForm, remote, false));
     // floorplanCanvasJSON: 로컬 우선 (편집 레이어) — 없으면 cloud 백업 사용
     if (localCanvasJSON) proj.floorplanCanvasJSON = localCanvasJSON;
     // 슬롯별 머지: local 값이 있으면 유지, 없으면 cloud 값 사용 — 로컬 도면이 전부 비어있을
@@ -23613,7 +23663,7 @@ async function _syncMeetingsToCloud(proj) {
     // base64 이미지는 localStorage에만 저장 → Firestore 1MB 제한 방지
     const meetingsLite = mergedMeetings.map(m => ({
       ...m,
-      content: _stripBase64FromHtml(m.content),
+      content: _stripBase64FromHtml(m.content) || '', // undefined는 Firestore가 거부
       images: Array.isArray(m.images)
         ? m.images.filter(img => img && !img.startsWith('data:'))
         : [],
@@ -25840,21 +25890,24 @@ async function fpSave() {
       if (editIdx === 0) { localStorage.setItem(`vb_fpcj_${proj.id}`, canvasJSON); proj.floorplanCanvasJSON = canvasJSON; }
     } catch(e) { console.warn('canvas JSON 저장 실패:', e.message); }
 
-    const uid = state.user?.uid;
     const _setEditedImage = (url) => {
       if (!proj.floorplanEditedImages) proj.floorplanEditedImages = [];
       proj.floorplanEditedImages[editIdx] = url;
       if (editIdx === 0) proj.floorplanEditedImage = url; // 구버전 하위호환
     };
     if (state.loggedIn) { await _initFirebase(); await _waitForFirebaseUser(4000); } // _fbStorage 미초기화 시 조용히 로컬에만 남는 것 방지 + 모바일 auth 복원 대기
-    if (_fbStorage && uid) {
+    // state.user에는 uid가 저장되지 않아, 예전 조건(state.user.uid)은 항상 거짓 → 편집 도면이 늘 이 기기에만 저장됐음
+    if (_fbStorage && firebase.auth().currentUser) {
       try {
         const blob = _dataUrlToBlob(dataURL);
-        const path = `floor-plans/${proj.id}/${uid}/${editIdx}_${Date.now()}.png`;
+        const projId = (proj.cloudId || proj.id || 'local').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const path = `styleImages/${projId}/fpedit_${editIdx}_${Date.now()}.jpg`; // 다른 사진 업로드와 같은 경로
         const ref = _fbStorage.ref(path);
-        await ref.put(blob, { contentType: 'image/png' });
+        await ref.put(blob, { contentType: blob.type || 'image/jpeg' });
         const downloadUrl = await ref.getDownloadURL();
         _setEditedImage(downloadUrl);
+        proj.floorplanEditedAt = _mergeFpSlotAt(proj.floorplanEditedAt);
+        proj.floorplanEditedAt[editIdx] = Date.now(); // 다른 기기의 옛 편집본보다 우선
         save();
         _syncFloorplanToCloud(proj);
         _loadInfoView();
