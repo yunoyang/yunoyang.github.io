@@ -10898,7 +10898,7 @@ function _svDeleteMemo(memoId) {
   if (!item?.memos) return;
   const idx = item.memos.findIndex(m => m.id === memoId && m.author?.email === state.user?.email);
   if (idx < 0) return;
-  _markIdDeleted('styleMemo', memoId); // save()가 유발하는 전체 sync보다 먼저 등록
+  _markStyleSubDeleted(proj, 'styleMemo', memoId); // save()가 유발하는 전체 sync보다 먼저 등록
   item.memos.splice(idx,1);
   save();
   const isOwner = _isProjOwner(proj);
@@ -10932,7 +10932,7 @@ function _svDeleteReply(memoId, replyId) {
   if (!memo?.replies) return;
   const idx = memo.replies.findIndex(r => r.id === replyId && r.author?.email === state.user?.email);
   if (idx < 0) return;
-  _markIdDeleted('styleReply', replyId); // save()가 유발하는 전체 sync보다 먼저 등록
+  _markStyleSubDeleted(proj, 'styleReply', replyId); // save()가 유발하는 전체 sync보다 먼저 등록
   memo.replies.splice(idx, 1);
   save();
   const isOwner = _isProjOwner(proj);
@@ -11086,7 +11086,7 @@ function _deleteProdPin(pinIndex) {
   const items = proj.styleImages?.[styleViewerRoom];
   if (!items?.[styleViewerIndex]) return;
   if (!items[styleViewerIndex].productPins) return;
-  _markIdDeleted('stylePin', items[styleViewerIndex].productPins[pinIndex]?.id); // save()보다 먼저 등록
+  _markStyleSubDeleted(proj, 'stylePin', items[styleViewerIndex].productPins[pinIndex]?.id); // save()보다 먼저 등록
   items[styleViewerIndex].productPins.splice(pinIndex, 1);
   save();
   // 협업자: _syncProjToCloud 대신 styleImages만 직접 sync
@@ -18092,6 +18092,13 @@ function _markStyleImgDeleted(url) {
   const proj = getProject();
   if (proj) proj.deletedStyleUrls = _mergeStyleDelUrls(proj.deletedStyleUrls, [url]);
 }
+// 핀·댓글·답글 삭제도 같은 목록에 'type:id'로 영구 기록 — 60초 tombstone은 삭제한 기기에서만 유효해서,
+// 로컬에 그 댓글을 갖고 있던 다른 기기의 union 병합이 다시 클라우드로 올려 되살렸음 (id는 재사용되지 않음)
+function _markStyleSubDeleted(proj, type, id) {
+  if (!id) return;
+  _markIdDeleted(type, id);
+  proj.deletedStyleUrls = _mergeStyleDelUrls(proj.deletedStyleUrls, [type + ':' + id]);
+}
 function _isRecentlyDeletedStyleImg(url) {
   const t = _deletedStyleImgUrls.get(url);
   if (!t) return false;
@@ -18235,12 +18242,14 @@ function _mergeStyleImagesObj(localImgs, cloudImgs) {
     // _markIdDeleted tombstone('stylePin'/'styleMemo'/'styleReply'/'memoLike')으로 걸러낸다.
     // 예전엔 같은 id 댓글은 클라우드 쪽만 채택해서, 기존 댓글에 단 대댓글(로컬에만 있음)이
     // owner 전체 sync 때 통째로 사라졌음 → replies도 id 기준 합집합
-    const mergeLikes = (id, a, b, type) => [...new Set([...(a || []), ...(b || [])])].filter(e => !_isRecentlyDeletedId(type || 'memoLike', id + '|' + e));
+    // 좋아요는 본인 것만 바꿀 수 있으므로 다른 사람의 좋아요는 클라우드(a) 값만 따른다 — 로컬(b)까지 합치면
+    // 상대가 취소한 좋아요를 이 기기가 다시 올려 되살렸음
+    const mergeLikes = (id, a, b, type) => [...new Set([...(a || []), ...(b || []).filter(e => e === state.user?.email)])].filter(e => !_isRecentlyDeletedId(type || 'memoLike', id + '|' + e));
     const mergeById = (cArr, lArr, type, fn) => {
       cArr = cArr || []; lArr = lArr || [];
       const seen = new Set(cArr.map(x => x.id));
       return [...cArr.map(c => { const l = lArr.find(x => x.id === c.id); return l && fn ? fn(c, l) : c; }), ...lArr.filter(x => !seen.has(x.id))]
-        .filter(x => !_isRecentlyDeletedId(type, x.id));
+        .filter(x => !_isRecentlyDeletedId(type, x.id) && !_styleTombs.has(type + ':' + x.id));
     };
     const cloudWithMerged = ci.map(cloudItem => {
       const localItem = li.find(x => x.url === cloudItem.url);
@@ -18750,6 +18759,30 @@ function _syncProjToCloud(proj) {
   });
 }
 
+// 필드별 sync 공용 read-merge-write — 읽기와 쓰기 사이에 다른 사람이 저장하면 병합 전 목록으로 덮어써
+// 그 사람의 사진·기록·삭제가 클라우드에서 사라졌음. 트랜잭션은 충돌 시 최신 문서로 build를 다시 실행한다.
+// build(cloud projectData) → 쓸 필드(null이면 쓰지 않음). 여러 번 실행될 수 있음.
+// 오프라인이면 트랜잭션이 즉시 실패하므로, 재연결 때 전송되도록 기존 방식(get→update 대기열)으로 폴백
+async function _txMergeUpdate(cloudId, build) {
+  const ref = _db.collection('vb_projects').doc(cloudId);
+  const make = snap => {
+    const upd = build(snap.data()?.projectData || {});
+    return upd && {
+      ...upd,
+      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
+      'meta.updatedBy': state.user?.email || '',
+      'meta.updatedBySessionId': _sessionId,
+    };
+  };
+  try {
+    await _db.runTransaction(async tx => { const upd = make(await tx.get(ref)); if (upd) tx.update(ref, upd); });
+  } catch (e) {
+    if (e.code !== 'unavailable') throw e;
+    const upd = make(await ref.get());
+    if (upd) await ref.update(upd);
+  }
+}
+
 // 스타일 이미지만 Firestore에 업데이트 — read-merge-write로 타인 이미지 덮어쓰기 방지
 async function _syncStyleImagesToCloud(proj) {
   if (!proj?.cloudId) return;
@@ -18762,24 +18795,19 @@ async function _syncStyleImagesToCloud(proj) {
   const ok = await _initFirebase();
   if (!ok || !_db) return;
   try {
-    // 1) 현재 Firestore 값 읽기
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudImages = snap.data()?.projectData?.styleImages || {};
-    // 2) cloud + local 병합 (다른 sync 경로들과 동일한 공용 헬퍼 사용)
-    proj.deletedStyleUrls = _mergeStyleDelUrls(proj.deletedStyleUrls, snap.data()?.projectData?.deletedStyleUrls);
-    const merged = _mergeStyleImagesObj(proj.styleImages, cloudImages);
-    // 3) 병합 결과 쓰기 — styleRooms(방 목록)도 함께 병합해서 push
-    const cloudRooms = snap.data()?.projectData?.styleRooms || [];
-    proj.styleRoomDels = _mergeRoomDels(proj.styleRoomDels, snap.data()?.projectData?.styleRoomDels);
-    const mergedRooms = _mergeStyleRoomsArr(proj.styleRooms, cloudRooms, proj.styleRoomDels);
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.styleImages': merged,
-      'projectData.styleRooms': mergedRooms,
-      'projectData.styleRoomDels': proj.styleRoomDels,
-      'projectData.deletedStyleUrls': proj.deletedStyleUrls || [],
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    // cloud + local 병합 (다른 sync 경로들과 동일한 공용 헬퍼 사용) — styleRooms(방 목록)도 함께 push
+    let merged, mergedRooms;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      proj.deletedStyleUrls = _mergeStyleDelUrls(proj.deletedStyleUrls, cloud.deletedStyleUrls);
+      merged = _mergeStyleImagesObj(proj.styleImages, cloud.styleImages);
+      proj.styleRoomDels = _mergeRoomDels(proj.styleRoomDels, cloud.styleRoomDels);
+      mergedRooms = _mergeStyleRoomsArr(proj.styleRooms, cloud.styleRooms, proj.styleRoomDels);
+      return {
+        'projectData.styleImages': merged,
+        'projectData.styleRooms': mergedRooms,
+        'projectData.styleRoomDels': proj.styleRoomDels,
+        'projectData.deletedStyleUrls': proj.deletedStyleUrls || [],
+      };
     });
     // 로컬도 병합된 값으로 갱신
     // (await 동안 추가된 로컬 변경이 덮여 사라지지 않도록 그대로 대입하지 않고 한 번 더 병합)
@@ -18802,6 +18830,8 @@ function _stripFurniDataImgs(it) {
   let out = it;
   if (it.imageUrl && String(it.imageUrl).startsWith('data:')) out = { ...out, imageUrl: '' };
   if (Array.isArray(it.images) && it.images.some(u => !u || String(u).startsWith('data:'))) out = { ...out, images: it.images.filter(u => u && !String(u).startsWith('data:')) };
+  // 주문내역 사진(orderImgs)도 동일 — 빠져 있어서 업로드 못 한 사진의 base64가 그대로 실렸음
+  if (Array.isArray(it.orderImgs) && it.orderImgs.some(u => !u || String(u).startsWith('data:'))) out = { ...out, orderImgs: it.orderImgs.filter(u => u && !String(u).startsWith('data:')) };
   return out;
 }
 async function _syncFurnitureToCloud(proj) {
@@ -18849,19 +18879,16 @@ async function _syncProcessesToCloud(proj) {
   const ok = await _initFirebase();
   if (!ok || !_db) return;
   try {
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudProcesses = snap.data()?.projectData?.processes || [];
-    proj.deletedProcIds = _mergeDelIds(proj.deletedProcIds, snap.data()?.projectData?.deletedProcIds);
-    // 다른 sync 경로들과 동일한 공용 헬퍼로 병합 (updatedAt 기준, records는 항상 합집합)
-    const finalProcesses = _mergeProcessesArr(proj.processes, cloudProcesses);
-    // 체크리스트 사진 + 공정기록 사진 base64는 Firestore에 저장하지 않음 (1MB 문서 제한 방지)
-    const finalForCloud = finalProcesses.map(_stripProcessBase64);
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.processes': finalForCloud,
-      'projectData.deletedProcIds': proj.deletedProcIds || [],
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    let finalProcesses;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      proj.deletedProcIds = _mergeDelIds(proj.deletedProcIds, cloud.deletedProcIds);
+      // 다른 sync 경로들과 동일한 공용 헬퍼로 병합 (updatedAt 기준, records는 항상 합집합)
+      finalProcesses = _mergeProcessesArr(proj.processes, cloud.processes);
+      return {
+        // 체크리스트 사진 + 공정기록 사진 base64는 Firestore에 저장하지 않음 (1MB 문서 제한 방지)
+        'projectData.processes': finalProcesses.map(_stripProcessBase64),
+        'projectData.deletedProcIds': proj.deletedProcIds || [],
+      };
     });
     proj.processes = _mergeProcessesArr(proj.processes, finalProcesses);
     localStorage.setItem('vibespace', JSON.stringify(state));
@@ -18886,23 +18913,19 @@ async function _syncFloorplanToCloud(proj) {
     // floorplanImages: read-merge-write (_syncProjToCloud와 동일한 슬롯별 로컬 우선 + tombstone 정책)
     // — 예전엔 로컬 슬롯 배열을 그대로 덮어써서, 다른 사람이 방금 다른 슬롯에 올린 도면이
     // 아직 내 리스너에 도착하기 전에 이 sync가 실행되면 그 슬롯이 null로 덮여 사라질 수 있었음
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudPd = snap.data()?.projectData || {};
-    const mergedFpImgs = _mergeFpSlots(proj.floorplanImages, cloudPd.floorplanImages, proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
-    const mergedFpImage = mergedFpImgs.find(Boolean) || null;
-    const mergedSlotAt = _mergeFpSlotAt(proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
-    const edited = { floorplanImages: mergedFpImgs, floorplanSlotAt: mergedSlotAt, ..._mergeFpEdited(proj, cloudPd, true) };
-    _fpDropOrphanEdited(edited);
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.floorplanImages': mergedFpImgs,
-      'projectData.floorplanImage': mergedFpImage,
-      'projectData.floorplanSlotAt': mergedSlotAt,
-      'projectData.floorplanEditedImage': edited.floorplanEditedImage || null,
-      'projectData.floorplanEditedImages': edited.floorplanEditedImages,
-      'projectData.floorplanEditedAt': edited.floorplanEditedAt,
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    await _txMergeUpdate(proj.cloudId, cloudPd => {
+      const mergedFpImgs = _mergeFpSlots(proj.floorplanImages, cloudPd.floorplanImages, proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
+      const mergedSlotAt = _mergeFpSlotAt(proj.floorplanSlotAt, cloudPd.floorplanSlotAt);
+      const edited = { floorplanImages: mergedFpImgs, floorplanSlotAt: mergedSlotAt, ..._mergeFpEdited(proj, cloudPd, true) };
+      _fpDropOrphanEdited(edited);
+      return {
+        'projectData.floorplanImages': mergedFpImgs,
+        'projectData.floorplanImage': mergedFpImgs.find(Boolean) || null,
+        'projectData.floorplanSlotAt': mergedSlotAt,
+        'projectData.floorplanEditedImage': edited.floorplanEditedImage || null,
+        'projectData.floorplanEditedImages': edited.floorplanEditedImages,
+        'projectData.floorplanEditedAt': edited.floorplanEditedAt,
+      };
     });
   } catch(e) {
     console.error('[floorplanSync] ❌', e.code, e.message);
@@ -18922,24 +18945,20 @@ async function _syncContentLinksToCloud(proj) {
   const ok = await _initFirebase();
   if (!ok || !_db) return;
   try {
-    // 1) 현재 Firestore 값 읽기
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudLinks = snap.data()?.projectData?.contentLinks || [];
-    // 2) 다른 sync 경로들과 동일한 공용 헬퍼로 병합 (id 기준 합집합 + 삭제 tombstone 필터링)
-    //    편집자/뷰어도 쓰게 되면서 로컬이 항상 정본이라는 가정이 깨지므로, 다른 협업자가
-    //    올린 cloud 전용 항목도 보존해야 함 — 삭제는 _deleteContentLink()의 soft-delete로 전파
-    const mergedFinal = _mergeListById(proj.contentLinks, cloudLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
-    // 3) 변경 없으면 스킵 — id 목록만 비교하면 상품 추가/삭제·제목 등 내용 수정이 "변경 없음"으로
-    //    판정돼, save()가 이 필드를 안 올리는 편집자/뷰어의 수정이 클라우드에 영영 반영되지 않았음
-    if (JSON.stringify(mergedFinal) === JSON.stringify(cloudLinks)) return;
-    // 4) Firestore에 쓰기
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.contentLinks': mergedFinal,
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    let mergedFinal, changed;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      const cloudLinks = cloud.contentLinks || [];
+      // 다른 sync 경로들과 동일한 공용 헬퍼로 병합 (id 기준 합집합 + 삭제 tombstone 필터링)
+      // 편집자/뷰어도 쓰게 되면서 로컬이 항상 정본이라는 가정이 깨지므로, 다른 협업자가
+      // 올린 cloud 전용 항목도 보존해야 함 — 삭제는 _deleteContentLink()의 soft-delete로 전파
+      mergedFinal = _mergeListById(proj.contentLinks, cloudLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
+      // 변경 없으면 스킵 — id 목록만 비교하면 상품 추가/삭제·제목 등 내용 수정이 "변경 없음"으로
+      // 판정돼, save()가 이 필드를 안 올리는 편집자/뷰어의 수정이 클라우드에 영영 반영되지 않았음
+      changed = JSON.stringify(mergedFinal) !== JSON.stringify(cloudLinks);
+      return changed ? { 'projectData.contentLinks': mergedFinal } : null;
     });
-    // 5) 로컬도 병합 결과로 갱신
+    if (!changed) return;
+    // 로컬도 병합 결과로 갱신
     proj.contentLinks = _mergeListById(proj.contentLinks, mergedFinal, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
     localStorage.setItem('vibespace', JSON.stringify(state));
     _lastSaveTime = Date.now();
@@ -19889,11 +19908,16 @@ async function _recoverCollaboratorsFromIndex() {
   if ((proj.collaborators||[]).length > 0) return; // 이미 있으면 스킵
 
   try {
+    // 오너가 직접 제거한 사람은 복원하지 않음 — vb_users 인덱스에는 이 프로젝트가 남아 있어서, 마지막 협업자를
+    // 제거해 목록이 비면 공유 창을 다시 열 때 그 사람이 편집자로 되살아났음
+    const meta = (await _db.collection('vb_projects').doc(proj.cloudId).get()).data()?.meta || {};
+    if ((meta.collaborators || []).length) return; // 클라우드에는 있음 — 로컬만 비어 있던 것이라 덮어쓰면 안 됨
+    const removed = new Set(meta.removedCollabs || []);
     // vb_users 전체 조회 → 이 cloudId를 가진 다른 유저 찾기
     const snap = await _db.collection('vb_users').get();
     const recovered = [];
     snap.forEach(doc => {
-      if (doc.id === state.user.email) return; // 본인 제외
+      if (doc.id === state.user.email || removed.has(doc.id)) return; // 본인·제거한 사람 제외
       const ids = doc.data().projectIds || [];
       if (ids.includes(proj.cloudId)) {
         recovered.push({ email: doc.id, name: doc.data().name || doc.id.split('@')[0], role: '편집자', joinedAt: new Date().toISOString() });
@@ -20111,6 +20135,7 @@ async function removeCollaborator(email) {
     try {
       await _db.collection('vb_projects').doc(proj.cloudId).update({
         'meta.collaborators': proj.collaborators,
+        'meta.removedCollabs': firebase.firestore.FieldValue.arrayUnion(email), // 자동 복원 대상에서 제외
         'meta.updatedBySessionId': _sessionId,
       });
     } catch(e){}
@@ -20238,6 +20263,7 @@ async function _acceptInvite(token, invite, cloudProjData) {
     };
     await _db.collection('vb_projects').doc(invite.projectId).update({
       'meta.collaborators': firebase.firestore.FieldValue.arrayUnion(collaboratorEntry),
+      'meta.removedCollabs': firebase.firestore.FieldValue.arrayRemove(state.user.email), // 다시 초대받아 합류
       // 필수 — 안 쓰면 updatedBySessionId가 오너의 세션으로 남아 오너 리스너가 자기 echo로 오인해
       // 스킵함. 그 뒤 오너가 역할 변경/제거를 하면 옛 목록으로 덮어써 방금 합류한 협업자가 사라짐
       'meta.updatedBySessionId': _sessionId,
@@ -22531,11 +22557,13 @@ async function _fdAddImgs(input, order) {
   const ok = await _initFirebase();
   // 모바일은 auth 세션 복원이 늦어 업로드가 storage/unauthorized로 실패할 수 있음 — 다른 사진 업로드 경로와 동일하게 대기
   if (ok) await _waitForFirebaseUser(4000);
+  let localOnly = false;
   for (const f of files) {
     try {
       const raw = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
       const dataUrl = await _compressMeetingImg(raw, 1400, 0.82) || raw;
       let url = dataUrl;
+      if (!ok || !_fbStorage) localOnly = true;
       if (ok && _fbStorage) {
         const snap = await _fbStorage.ref(`styleImages/${proj.cloudId || proj.id}/furni_${it.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`).put(_dataUrlToBlob(dataUrl), { contentType: 'image/jpeg' });
         url = await snap.ref.getDownloadURL();
@@ -22545,7 +22573,7 @@ async function _fdAddImgs(input, order) {
     } catch (e) { console.error('[furni img]', e); showToastMessage('사진 올리기 실패: ' + (e.code || e.message)); }
   }
   _fdSave(it); _fdRender();
-  showToastMessage(_ti('check') + '사진을 추가했어요');
+  showToastMessage(localOnly ? '⚠️ 저장소 연결 실패로 사진이 이 기기에만 저장됐어요 — 다시 시도해주세요' : _ti('check') + '사진을 추가했어요');
 }
 function _fdDelOrderImg(k) {
   const it = _fdItem(); if (!it || !canEdit() || !confirm('이 주문내역 사진을 삭제할까요?')) return;
@@ -23657,22 +23685,17 @@ async function _syncMeetingsToCloud(proj) {
   try {
     // read-merge-write — 로컬을 그대로 push하면 다른 기기/협업자가 그 사이에 추가한
     // 기록을 통째로 지워버릴 수 있어, 다른 sync 함수들과 동일한 공용 헬퍼로 병합한다.
-    const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
-    const cloudMeetings = snap.data()?.projectData?.meetings || [];
-    const mergedMeetings = _mergeListById(proj.meetings, cloudMeetings, { sortByTsDesc: true, type: 'meeting' });
-    // base64 이미지는 localStorage에만 저장 → Firestore 1MB 제한 방지
-    const meetingsLite = mergedMeetings.map(m => ({
-      ...m,
-      content: _stripBase64FromHtml(m.content) || '', // undefined는 Firestore가 거부
-      images: Array.isArray(m.images)
-        ? m.images.filter(img => img && !img.startsWith('data:'))
-        : [],
-    }));
-    await _db.collection('vb_projects').doc(proj.cloudId).update({
-      'projectData.meetings': meetingsLite,
-      'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-      'meta.updatedBy': state.user?.email || '',
-      'meta.updatedBySessionId': _sessionId,
+    let mergedMeetings;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      mergedMeetings = _mergeListById(proj.meetings, cloud.meetings, { sortByTsDesc: true, type: 'meeting' });
+      // base64 이미지는 localStorage에만 저장 → Firestore 1MB 제한 방지
+      return { 'projectData.meetings': mergedMeetings.map(m => ({
+        ...m,
+        content: _stripBase64FromHtml(m.content) || '', // undefined는 Firestore가 거부
+        images: Array.isArray(m.images)
+          ? m.images.filter(img => img && !img.startsWith('data:'))
+          : [],
+      })) };
     });
     proj.meetings = _mergeListById(proj.meetings, mergedMeetings, { sortByTsDesc: true, type: 'meeting' });
     localStorage.setItem('vibespace', JSON.stringify(state));
