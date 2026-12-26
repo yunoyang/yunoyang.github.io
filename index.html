@@ -7222,18 +7222,11 @@ function save() {
               p.styleImages[room] = (p.styleImages[room] || []).filter(it => !(it?.url || '').startsWith('data:'));
             });
           }
-          // furnitureItems 대용량 base64 이미지 제거 (Storage 업로드 실패 시 로컬 폴백된 이미지)
-          (p.furnitureItems || []).forEach(it => {
-            if (it.imageUrl && it.imageUrl.startsWith('data:')) it.imageUrl = '';
-          });
-          // 체크리스트 메모 사진 대용량 base64 제거
-          (p.processes || []).forEach(pr => {
-            (pr.checklist || []).forEach(sec => {
-              (sec.items || []).forEach(it => {
-                if (Array.isArray(it.images)) it.images = it.images.filter(img => img && !img.startsWith('data:'));
-              });
-            });
-          });
+          // 제품(대표·추가·주문내역)·스펙북·체크리스트·공정기록의 base64 제거 (Storage 업로드 실패 시 로컬 폴백분)
+          // — 일부만 지우면 재저장도 용량 초과로 실패해 이후 편집이 이 기기에 전혀 저장되지 않음
+          if (Array.isArray(p.furnitureItems)) p.furnitureItems = p.furnitureItems.map(_stripFurniDataImgs);
+          if (Array.isArray(p.materialItems)) p.materialItems = p.materialItems.map(it => String(it.imageUrl || '').startsWith('data:') ? { ...it, imageUrl: '' } : it);
+          if (Array.isArray(p.processes)) p.processes = p.processes.map(_stripProcessBase64);
           // 혹시 남은 회의록 이미지도 제거
           (p.meetings || []).forEach(m => {
             if (m.images && m.images !== '__vb_mi__') m.images = [];
@@ -8613,6 +8606,28 @@ function _waitForFirebaseUser(maxMs = 3000) {
   });
 }
 
+// 클라우드 조회 결과가 비었을 때 첫 업로드를 해도 되는 프로젝트만 고름. 조회 결과는 네트워크 오류나 협업자에서
+// 제거된 경우에도 비는데, 예전엔 그때도 이미 클라우드에 있는 프로젝트까지 owner를 나로 바꿔 병합 없이 올려서
+// 다른 사람의 최신 데이터와 소유자가 이 기기의 옛 값으로 덮어써질 수 있었음.
+// cloudId가 있으면 내 소유이고 서버에 문서가 없다고 확인된 경우(첫 업로드 실패)만 올린다.
+async function _firstUploadTargets(projs) {
+  const out = [];
+  for (const p of projs) {
+    if (!p.cloudId) { out.push(p); continue; }
+    if (!_isProjOwner(p)) continue;
+    try {
+      const snap = await _db.collection('vb_projects').doc(p.cloudId).get({ source: 'server' });
+      if (!snap.exists) out.push(p);
+    } catch (e) { console.warn('[firstUpload] 서버 확인 실패, 업로드 보류:', e.code); }
+  }
+  return out;
+}
+// 병합 뒤에도 보던 프로젝트를 유지 — 첫 프로젝트로 바뀌면 save()가 현재 프로젝트만 올리므로, 새로고침 전에
+// 아직 동기화 안 된 다른 프로젝트의 편집이 다시 전송되지 않았음
+function _keepCurrentProjId(cur) {
+  const same = cur && state.projects.find(p => p.id === cur.id || (cur.cloudId && p.cloudId === cur.cloudId));
+  return (same || state.projects[0])?.id || null;
+}
 async function _autoUploadOnLogin() {
   const ok = await _initFirebase();
   if (!ok) return;
@@ -8637,15 +8652,16 @@ async function _autoUploadOnLogin() {
     // 있으면 전체 병합이 통째로 스킵돼서, 다른 협업자가 클라우드에 올린 최신 데이터
     // (공정기록 사진 등)를 오너가 새로고침해도 영영 못 보게 되는 버그의 원인이었음.
     {
-      // 새로 생성된 로컬 전용 프로젝트(cloudId 없음) 보존
-      const newLocalProjs = (state.projects||[]).filter(p => !p.cloudId && p.name !== '정자동 아파트 플랜');
+      // 로컬 전용 프로젝트(cloudId 없음) + 이번 조회에서 빠진 클라우드 프로젝트 보존 (_syncFromCloudOnStartup과 동일)
+      // — 문서 하나만 조회에 실패해도 그 프로젝트가 미동기화 편집과 함께 기기에서 사라졌음
+      const cloudIdSet = new Set(allCloudProjs.map(p => p.cloudId));
+      const newLocalProjs = (state.projects||[]).filter(p => !cloudIdSet.has(p.cloudId) && p.name !== '정자동 아파트 플랜');
       const currentProj = getProject();
-      const isNewLocal = currentProj && !currentProj.cloudId && currentProj.name !== '정자동 아파트 플랜';
       // myRole + styleImages를 기존 로컬에서 복원 (parseDoc에서 누락됨)
       const prevProjs = state.projects || [];
       const mergedProjs = allCloudProjs.map(cp => _mergeLocalPreserve(cp, prevProjs));
       state.projects = [...mergedProjs, ...newLocalProjs];
-      state.currentProjectId = isNewLocal ? currentProj.id : (state.projects[0]?.id || null);
+      state.currentProjectId = _keepCurrentProjId(currentProj);
       save();
       renderAll();
       for (const p of state.projects) {
@@ -8662,7 +8678,8 @@ async function _autoUploadOnLogin() {
 
   // ── 클라우드에 데이터 없음 → 로컬 프로젝트 전체 업로드 (기본 프로젝트 제외) ──
   const defaultName = '정자동 아파트 플랜';
-  const projsToUpload = (state.projects||[]).filter(p => p.name && p.name !== defaultName);
+  const projsToUpload = await _firstUploadTargets((state.projects||[]).filter(p => p.name && p.name !== defaultName));
+  (state.projects||[]).forEach(p => { if (p.isCloud && p.cloudId && !projsToUpload.includes(p)) _startCollabListener(p.cloudId); });
   if (!projsToUpload.length) {
     // 기본 프로젝트만 있거나 아무것도 없음 → 업로드 불필요
     return;
@@ -8725,6 +8742,7 @@ async function _fetchAllMyCloudProjects() {
     const data = doc.data();
     const pd = data.projectData;
     if (!pd) return;
+    _seenUpdates.set(doc.id, _updKey(data.meta));
     if (pd.planModel) pd.planModel = _planDec(pd.planModel);
     pd.cloudId = doc.id;
     pd.isCloud = true;
@@ -17426,12 +17444,11 @@ async function _prUpload(rid, input) {
 // 동시 편집 대응: 트랜잭션으로 구역별 id 병합 (삭제는 deleted 표시라 되살아나지 않음)
 async function _prSync(proj) {
   if (!proj?.cloudId) return; const ok = await _initFirebase(); if (!ok || !_db) return;
-  const ref = _db.collection('vb_projects').doc(proj.cloudId);
   try {
-    const merged = await _db.runTransaction(async tx => {
-      const m = _prMerge(proj.planRoomImgs, (await tx.get(ref)).data()?.projectData?.planRoomImgs);
-      tx.update(ref, { 'projectData.planRoomImgs': m, 'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(), 'meta.updatedBy': state.user?.email || '', 'meta.updatedBySessionId': _sessionId });
-      return m;
+    let merged;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      merged = _prMerge(proj.planRoomImgs, cloud.planRoomImgs);
+      return { 'projectData.planRoomImgs': merged };
     });
     proj.planRoomImgs = _prMerge(proj.planRoomImgs, merged); _persistLocal(); // await 동안 추가한 사진 유지
     if (document.getElementById('plan-view')?.innerHTML) _renderPlanView(true);
@@ -18198,14 +18215,17 @@ async function _syncFormToCloud(proj) {
   const mine = JSON.parse(JSON.stringify(_formFields(proj)));
   const ref = _db.collection('vb_projects').doc(proj.cloudId);
   try {
+    let read;
     await _db.runTransaction(async tx => {
-      const cloud = (await tx.get(ref)).data()?.projectData;
+      read = await tx.get(ref);
+      const cloud = read.data()?.projectData;
       if (!cloud || (cloud.formUpdatedAt || 0) >= mine.formUpdatedAt) return; // 클라우드가 더 최신
       const upd = { 'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(), 'meta.updatedBy': state.user?.email || '', 'meta.updatedBySessionId': _sessionId };
       Object.entries(mine).forEach(([k, v]) => { upd['projectData.' + k] = v; });
       tx.update(ref, upd);
     });
     _formSyncedAt.set(proj.cloudId, mine.formUpdatedAt);
+    _applyMissedUpdate(proj.cloudId, read);
   } catch (e) {
     console.error('[formSync] ❌', e.code, e.message);
     showToastMessage('⚠️ 공사정보 동기화 실패' + (e.code ? ' (' + e.code + ')' : '') + ' — 다른 기기에 반영되지 않았습니다');
@@ -18483,7 +18503,7 @@ async function _fetchFurnitureFromCloud() {
     const mergedKey = merged.map(i => i.id + (i.updatedAt || i.createdAt || 0)).sort().join();
     if (localKey !== mergedKey) {
       proj.furnitureItems = merged;
-      localStorage.setItem('vibespace', JSON.stringify(state));
+      _persistLocal(); // 용량 초과 예외로 화면 갱신이 중단되지 않게
       renderFurnitureTab();
     }
     // 로컬에만 있는 제품(동시 저장 때 서버에서 덮여 사라진 것 포함)은 다시 서버에 올려 복구
@@ -18529,7 +18549,7 @@ async function _fetchMeetingsFromCloud() {
     if (localIds !== mergedIds) {
       proj.meetings = merged;
       await _MIdb.loadAll();
-      localStorage.setItem('vibespace', JSON.stringify(state));
+      _persistLocal();
       renderMeetingTab();
       if (_currentMeetingId && proj.meetings.find(m => m.id === _currentMeetingId)) {
         openMeetingDetail(_currentMeetingId);
@@ -18552,15 +18572,11 @@ async function _fetchContentLinksFromCloud() {
     const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
     if (!snap.exists) return;
     const cloudLinks = snap.data()?.projectData?.contentLinks || [];
-    const localLinks = proj.contentLinks || [];
-    const seen = new Set(localLinks.map(x => x.id));
-    // 로컬에서 방금 삭제된(tombstone) 링크는 클라우드에 아직 삭제가 반영 안 됐어도
-    // "extra"로 오인해 되살리지 않도록 제외 — _mergeListById와 동일한 보호
-    const extra = cloudLinks.filter(x => !seen.has(x.id) && !_isRecentlyDeletedId('contentLink', x.id));
-    if (!extra.length) return;
-    const merged = [...localLinks, ...extra].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    // 공용 헬퍼로 병합 — 예전엔 새 링크만 추가해서, 이미 있던 링크의 수정·삭제는 반영되지 않았음
+    const merged = _mergeListById(proj.contentLinks, cloudLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
+    if (JSON.stringify(merged) === JSON.stringify(proj.contentLinks || [])) return;
     proj.contentLinks = merged;
-    localStorage.setItem('vibespace', JSON.stringify(state));
+    _persistLocal();
     renderContentTab();
   } catch(e) { console.warn('_fetchContentLinksFromCloud:', e); }
 }
@@ -18578,6 +18594,7 @@ async function _recoverStyleImagesFromStorage() {
     const recovered = {};
     for (const roomRef of rootList.prefixes) {
       const room = decodeURIComponent(roomRef.name);
+      if (room.startsWith('_')) continue; // _furniture·_checklist는 스타일 공간이 아님 — 제품 사진이 "_furniture" 공간으로 올라갔음
       const roomList = await roomRef.listAll();
       const thumbItems = roomList.items.filter(it => it.name.endsWith('_t.jpg'));
       const viewerItems = roomList.items.filter(it => !it.name.endsWith('_t.jpg'));
@@ -18593,8 +18610,10 @@ async function _recoverStyleImagesFromStorage() {
         recovered[room].push({ url, thumb, type: 'upload' });
       }
     }
-    if (Object.keys(recovered).length) {
-      proj.styleImages = recovered;
+    // 삭제한 이미지는 Storage 파일이 남아 있으므로 삭제 기록으로 걸러내고, 조회하는 동안 추가된 이미지는 유지
+    const merged = _mergeStyleImagesObj(recovered, proj.styleImages, true);
+    if (Object.keys(merged).some(room => merged[room].some(x => (recovered[room] || []).some(y => y.url === x.url)))) {
+      proj.styleImages = merged;
       save();
       renderStyleTab();
       return true;
@@ -18656,7 +18675,8 @@ function _syncProjToCloud(proj) {
   // 동시 편집 대응: 읽기→병합→쓰기를 트랜잭션으로 묶음. 그 사이 다른 사람이 저장하면 Firestore가
   // 최신 문서로 다시 읽어 병합을 재시도하므로, 두 사람이 동시에 제품을 추가해도 한쪽이 덮어써지지 않음
   const _ref = _db.collection('vb_projects').doc(proj.cloudId);
-  return _db.runTransaction(async _tx => { const snap = await _tx.get(_ref);
+  let _read;
+  return _db.runTransaction(async _tx => { const snap = _read = await _tx.get(_ref);
     const projData = JSON.parse(JSON.stringify(proj));
     delete projData.myRole;
     const cloudData = snap.data()?.projectData || {};
@@ -18747,7 +18767,7 @@ function _syncProjToCloud(proj) {
       'meta.updatedBySessionId': _sessionId,
     };
     if (snap.exists) _tx.update(_ref, payload); else _tx.set(_ref, payload, { merge: true }); // 문서 없음 → set(merge)
-  }).catch(e => {
+  }).then(() => _applyMissedUpdate(proj.cloudId, _read)).catch(e => {
     if (e.code === 'permission-denied' || e.code === 'unauthenticated') {
       console.warn('sync permission issue:', e.code);
       // Firestore 보안규칙은 "allow write: if request.auth != null" 로 완전히 열려 있어서
@@ -18794,11 +18814,13 @@ async function _txMergeUpdate(cloudId, build) {
     };
   };
   try {
-    await _db.runTransaction(async tx => { const upd = make(await tx.get(ref)); if (upd) tx.update(ref, upd); });
+    let read;
+    await _db.runTransaction(async tx => { read = await tx.get(ref); const upd = make(read); if (upd) tx.update(ref, upd); });
+    _applyMissedUpdate(cloudId, read);
   } catch (e) {
     if (e.code !== 'unavailable') throw e;
     const upd = make(await ref.get());
-    if (upd) await ref.update(upd);
+    if (upd) { _applyNextEcho.add(cloudId); await ref.update(upd); }
   }
 }
 
@@ -18863,18 +18885,10 @@ async function _syncFurnitureToCloud(proj) {
   if (!ok || !_db) return;
   try {
     // 동시 입력 대응: 트랜잭션 — 그 사이 다른 사람이 제품을 저장했으면 최신 목록으로 다시 병합해서 씀
-    const _ref = _db.collection('vb_projects').doc(proj.cloudId);
-    const merged = await _db.runTransaction(async tx => {
-      const snap = await tx.get(_ref);
-      const cloudFurniture = snap.data()?.projectData?.furnitureItems || [];
-      const m = _mergeListById(proj.furnitureItems, cloudFurniture, { newFirst: true, type: 'furnitureItem' });
-      tx.update(_ref, {
-        'projectData.furnitureItems': m.map(_stripFurniDataImgs), // base64 이미지는 저장 안 함 (1MB 제한)
-        'meta.updatedAt': firebase.firestore.FieldValue.serverTimestamp(),
-        'meta.updatedBy': state.user?.email || '',
-        'meta.updatedBySessionId': _sessionId,
-      });
-      return m;
+    let merged;
+    await _txMergeUpdate(proj.cloudId, cloud => {
+      merged = _mergeListById(proj.furnitureItems, cloud.furnitureItems, { newFirst: true, type: 'furnitureItem' });
+      return { 'projectData.furnitureItems': merged.map(_stripFurniDataImgs) }; // base64 이미지는 저장 안 함 (1MB 제한)
     });
     proj.furnitureItems = _mergeListById(proj.furnitureItems, merged, { newFirst: true, type: 'furnitureItem' });
     _persistLocal();
@@ -19042,6 +19056,20 @@ function _fixEncodedName(name) {
 // 구독은 프로젝트별로 유지 — 예전엔 전역 변수 하나에만 담아 새 구독이 이전 구독을 끊었는데, 호출부는
 // 모든 프로젝트를 돌며 부르므로 클라우드 프로젝트가 2개 이상이면 마지막 것만 실시간 갱신되고
 // 정작 화면에 열린 프로젝트는 새로고침 전까지 협업자의 변경을 받지 못했음
+// 협업자가 저장한 직후 내가 저장하면(백그라운드에서 돌아온 직후 등) 리스너에는 두 변경이 합쳐진 내 저장본만 도착해
+// "내 echo"로 건너뛰므로, 클라우드에는 있는 협업자의 변경이 새로고침 전까지 화면에 나타나지 않았음.
+// 저장할 때 읽은 문서가 리스너가 아직 못 본 다른 세션의 저장본이면 그 내용을 직접 반영한다.
+const _seenUpdates = new Map(); // cloudId -> 마지막으로 반영한 문서의 _updKey
+const _applyNextEcho = new Set(); // 오프라인 대기열로 쓴 cloudId — 재연결 후 내 echo에 섞여 온 변경도 반영
+function _updKey(meta) { return (meta?.updatedAt?.toMillis?.() || 0) + '|' + (meta?.updatedBySessionId || ''); }
+function _applyMissedUpdate(cloudId, snap) {
+  try {
+    const data = snap?.exists && snap.data(), meta = data?.meta;
+    if (!meta || meta.updatedBySessionId === _sessionId || _seenUpdates.get(cloudId) === _updKey(meta)) return;
+    _seenUpdates.set(cloudId, _updKey(meta));
+    _applyRemoteDoc(cloudId, data, true);
+  } catch (e) { console.warn('[missedUpdate]', e); }
+}
 function _stopCollabListeners() { _collabUnsubs.forEach(unsub => unsub()); _collabUnsubs.clear(); }
 function _startCollabListener(cloudId) {
   if (!_db || !cloudId) return;
@@ -19055,8 +19083,17 @@ function _startCollabListener(cloudId) {
     if (snap.metadata && snap.metadata.hasPendingWrites) return;
     const data = snap.data();
     const meta = data.meta || {};
+    _seenUpdates.set(cloudId, _updKey(meta));
     // Skip our own save echoes
-    if (meta.updatedBySessionId && meta.updatedBySessionId === _sessionId) return;
+    const own = !!meta.updatedBySessionId && meta.updatedBySessionId === _sessionId;
+    if (own && !_applyNextEcho.delete(cloudId)) return;
+    _applyRemoteDoc(cloudId, data, own);
+  }));
+}
+// 클라우드 문서를 로컬에 병합하고 화면 갱신. keepLocal: 병합 규칙이 없는 필드(공개 여부 등)는 로컬 값 유지
+// — 내가 방금 저장한 값을 그 직전 문서의 옛 값으로 되돌리지 않기 위함
+function _applyRemoteDoc(cloudId, data, keepLocal) {
+    const meta = data.meta || {};
     const proj = state.projects.find(p => p.cloudId === cloudId);
     if (!proj) return;
     const remote = data.projectData;
@@ -19111,10 +19148,10 @@ function _startCollabListener(cloudId) {
     _markNewFromCollab(cloudId, proj, remote);
     const fixedCollabs = (meta.collaborators || []).map(c => ({ ...c, name: _fixEncodedName(c.name) }));
     const fixedOwner = meta.owner ? { ...meta.owner, name: _fixEncodedName(meta.owner.name) } : proj.owner;
-    Object.assign(proj, remote, { cloudId: proj.cloudId, myRole, collaborators: fixedCollabs, owner: fixedOwner });
+    Object.assign(proj, keepLocal ? { ...remote, ...proj } : remote, { cloudId: proj.cloudId, myRole, collaborators: fixedCollabs, owner: fixedOwner });
     // 도면 보존 — 슬롯별 로컬 우선 머지 (local 非null이면 유지, null이면 cloud 사용)
     Object.assign(proj, _mergeFpEdited(localFpEdited, remote));
-    Object.assign(proj, _mergeFormFields(localForm, remote, false));
+    Object.assign(proj, _mergeFormFields(localForm, remote, keepLocal));
     // floorplanCanvasJSON: 로컬 우선 (편집 레이어) — 없으면 cloud 백업 사용
     if (localCanvasJSON) proj.floorplanCanvasJSON = localCanvasJSON;
     // 슬롯별 머지: local 값이 있으면 유지, 없으면 cloud 값 사용 — 로컬 도면이 전부 비어있을
@@ -19182,7 +19219,6 @@ function _startCollabListener(cloudId) {
     _refreshProcDetailIfOpen(); // 공정 상세 화면이 열려 있으면 공정기록·체크리스트 사진도 실시간 반영
     updateCollabIndicator(meta.collaborators || [], meta.owner);
     updateCollabMenuBadge();
-  }));
 }
 
 // ===== COLLAB INDICATOR =====
@@ -21223,7 +21259,7 @@ async function _syncFromCloudOnStartup() {
 
     if (!cloudProjs.length) {
       // 클라우드 비어있음 → 앱 로그인 상태면 로컬 데이터 업로드 (Firebase Auth 방식 무관)
-      const projsToUpload = (state.projects||[]).filter(p => (p.processes?.length||0) > 0);
+      const projsToUpload = await _firstUploadTargets((state.projects||[]).filter(p => (p.processes?.length||0) > 0));
       if (projsToUpload.length > 0) {
         let uploaded = 0;
         for (const p of projsToUpload) {
@@ -21254,12 +21290,11 @@ async function _syncFromCloudOnStartup() {
     const localOnlyProjs = prevProjs2.filter(p => !p.cloudId || !cloudIdSet.has(p.cloudId));
     // 기본 샘플 프로젝트는 클라우드 데이터 있으면 제거
     const newLocalProjs = localOnlyProjs.filter(p => p.name !== '정자동 아파트 플랜');
-    const isNewLocal = currentProj && !currentProj.cloudId && currentProj.name !== '정자동 아파트 플랜';
 
     // 클라우드 프로젝트를 로컬 보존 데이터와 병합 (항상 실행)
     const mergedProjs2 = cloudProjs.map(cp => _mergeLocalPreserve(cp, prevProjs2));
     state.projects = [...mergedProjs2, ...newLocalProjs];
-    state.currentProjectId = isNewLocal ? currentProj.id : (state.projects[0]?.id || null);
+    state.currentProjectId = _keepCurrentProjId(currentProj);
     save();
     renderAll();
     // base64로 남은 도면 이미지 → Firebase Storage 마이그레이션
