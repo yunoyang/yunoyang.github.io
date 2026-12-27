@@ -9900,10 +9900,10 @@ async function _syncMatSelectionsToCloud(proj) {
   try {
     let merged;
     await _txMergeUpdate(proj.cloudId, cloud => {
-      merged = _mergeMatSelectionsObj(proj.materialSelections, cloud.materialSelections);
+      merged = _mergeMatSelectionsObj(proj.materialSelections, cloud.materialSelections, _mergeRoomDels(proj.styleRoomDels, cloud.styleRoomDels));
       return { 'projectData.materialSelections': merged };
     });
-    proj.materialSelections = _mergeMatSelectionsObj(proj.materialSelections, merged);
+    proj.materialSelections = _mergeMatSelectionsObj(proj.materialSelections, merged, proj.styleRoomDels);
     _persistLocal();
   } catch(e) {
     console.error('[matSelSync] ❌', e.code, e.message);
@@ -10487,6 +10487,16 @@ function _svBuildGallery() {
   </div>`;
 }
 
+// 공간 사진 화면이 열려 있을 때 협업자가 추가·삭제한 사진 반영 (목록이 그대로면 다시 그리지 않음)
+function _refreshStyleViewerIfOpen() {
+  const scr = document.getElementById('style-viewer-screen'), el = document.getElementById('sv-gallery-area');
+  if (!scr || scr.style.display === 'none' || !el || styleViewerRoom === null || _svViewMode === 'carousel') return;
+  const shown = [...el.querySelectorAll('.sv-gallery-item')].map(x => x.dataset.url).sort().join('\n');
+  if (shown === (getStyleData()[styleViewerRoom] || []).map(x => x.url).sort().join('\n')) return;
+  const top = el.scrollTop;
+  _svBuildGallery();
+  el.scrollTop = top;
+}
 function _svGalleryTapDel(u, i) { _styleDeleteUrls([u]); const rest = (getStyleData()[styleViewerRoom] || []); if (rest.length) _svGalleryTap(Math.min(i, rest.length - 1)); }
 function _svGalleryTap(index) {
   const items = (getStyleData()[styleViewerRoom] || []);
@@ -10937,9 +10947,10 @@ function closeMemoActionSheet() {
   _memoActionId = null; _replyActionId = null;
 }
 function _svDeleteFromActionSheet() {
+  const memoId = _memoActionId, replyId = _replyActionId; // 시트를 닫으면 초기화되므로 먼저 보관 (안 하면 삭제가 동작하지 않음)
   closeMemoActionSheet();
-  if (_replyActionId) _svDeleteReply(_memoActionId, _replyActionId);
-  else _svDeleteMemo(_memoActionId);
+  if (replyId) _svDeleteReply(memoId, replyId);
+  else _svDeleteMemo(memoId);
 }
 function _svDeleteReply(memoId, replyId) {
   const proj = getProject();
@@ -14193,7 +14204,8 @@ async function _prImgPreview(input) {
   if (added > 0) showToastMessage(`✅ 사진 ${added > 1 ? added + '장' : ''}추가됐습니다`);
 }
 
-function _prRemoveImg(idx, el) { _prImages.splice(idx, 1); el.remove(); }
+// 버튼에 박힌 번호는 앞 사진을 지우면 밀려서 다른 사진이 빠진 채 저장됐음 → 현재 화면상의 위치로 찾음
+function _prRemoveImg(idx, el) { const i = [...(el.parentElement?.children || [])].indexOf(el); if (i >= 0) _prImages.splice(i, 1); el.remove(); }
 
 async function saveProcRecord() {
   const editor = document.getElementById('proc-record-editor');
@@ -18300,7 +18312,10 @@ function _mergeStyleImagesObj(localImgs, cloudImgs, keepLocalData) {
       return result;
     });
     const localOnly = li.filter(x => !cloudUrls.has(x.url));
-    const m = [...localOnly, ...cloudWithMerged].filter(x => !_isRecentlyDeletedStyleImg(x.url) && !_styleTombs.has(x.url));
+    // renderStyleTab과 같은 최신순으로 맞춤 — 동시에 올린 사진은 병합 순서가 시간순과 달라 클라우드에 그대로 남았고,
+    // 스타일 탭을 연 기기마다 스냅샷을 받을 때 "재정렬 → save()"를 반복해 서로 끝없이 다시 저장하게 만들 수 있었음
+    const m = [...localOnly, ...cloudWithMerged].filter(x => !_isRecentlyDeletedStyleImg(x.url) && !_styleTombs.has(x.url))
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     if (m.length) merged[r] = m;
   });
   return merged;
@@ -18354,7 +18369,9 @@ function _mergeEstimate(localEst, cloudEst) {
   if (!cloudEst) return localEst;
   return (localEst.updatedAt || 0) >= (cloudEst.updatedAt || 0) ? localEst : cloudEst;
 }
-function _mergeMatSelectionsObj(localSels, cloudSels) {
+// roomDels(styleRoomDels): 공간 삭제·재생성 시각보다 오래된 선택은 버림 — 60초 tombstone은 삭제한 기기에서만 유효해서,
+// 다른 기기가 갖고 있던 선택이 다시 올라가 같은 이름으로 공간을 새로 만들면 지운 선택이 나타났음
+function _mergeMatSelectionsObj(localSels, cloudSels, roomDels) {
   localSels = (localSels && typeof localSels === 'object') ? localSels : {};
   cloudSels = (cloudSels && typeof cloudSels === 'object') ? cloudSels : {};
   const out = {};
@@ -18366,6 +18383,7 @@ function _mergeMatSelectionsObj(localSels, cloudSels) {
     if (!c) { out[room] = l; return; }
     out[room] = (c.updatedAt || 0) > (l.updatedAt || 0) ? c : l;
   });
+  Object.keys(out).forEach(room => { if ((roomDels?.[room]?.at || 0) > (out[room]?.updatedAt || 0)) delete out[room]; });
   return out;
 }
 
@@ -18401,7 +18419,7 @@ function _mergeLocalPreserve(cp, localProjs) {
   // 스펙북 자재: 이 필드만 병합에서 빠져 있으면 새로고침 시 클라우드 값으로 통째로 덮어써져
   // 아직 동기화 안 된 로컬 자재가 사라짐 (삭제는 soft-delete(.deleted)라 union 병합으로 안전)
   merged.materialItems = _mergeListById(local.materialItems, cp.materialItems, { newFirst: true, type: 'materialItem' });
-  merged.materialSelections = _mergeMatSelectionsObj(local.materialSelections, cp.materialSelections);
+  merged.materialSelections = _mergeMatSelectionsObj(local.materialSelections, cp.materialSelections, merged.styleRoomDels);
   const _est = _mergeEstimate(local.estimate, cp.estimate); if (_est) merged.estimate = _est;
   if (local.estimateSeeded || cp.estimateSeeded) merged.estimateSeeded = true;
   if (local.scheduleApplied || cp.scheduleApplied) merged.scheduleApplied = local.scheduleApplied || cp.scheduleApplied;
@@ -18527,26 +18545,10 @@ async function _fetchMeetingsFromCloud() {
     const remote = snap.data()?.projectData;
     if (!remote?.meetings) return;
     const localMeetings = proj.meetings || [];
-    const meetMap = new Map();
-    // 클라우드 기준으로 시작
-    (remote.meetings).forEach(m => meetMap.set(m.id, m));
-    // 로컬에만 있거나 로컬이 더 최신인 것만 로컬 우선
-    localMeetings.forEach(m => {
-      const cloud = meetMap.get(m.id);
-      if (!cloud) {
-        meetMap.set(m.id, m); // 로컬 전용 (미업로드)
-      } else {
-        const cloudTs = cloud.updatedAt || cloud.createdAt || 0;
-        const localTs = m.updatedAt || m.createdAt || 0;
-        if (localTs > cloudTs) meetMap.set(m.id, m); // 로컬이 더 최신
-      }
-    });
-    const merged = Array.from(meetMap.values())
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    // 변경 있으면 반영
-    const localIds = localMeetings.map(m => m.id + (m.updatedAt || m.createdAt || 0)).join();
-    const mergedIds = merged.map(m => m.id + (m.updatedAt || m.createdAt || 0)).join();
-    if (localIds !== mergedIds) {
+    // 공용 헬퍼로 병합 — 예전 자체 병합은 시각이 같으면 클라우드를 채택해, 업로드 실패로 이 기기에만 남은
+    // 본문 사진(클라우드에는 빼고 올림)이 기록 탭에 들어오는 것만으로 사라졌음
+    const merged = _mergeListById(localMeetings, remote.meetings, { sortByTsDesc: true, type: 'meeting' });
+    if (JSON.stringify(merged) !== JSON.stringify(localMeetings)) {
       proj.meetings = merged;
       await _MIdb.loadAll();
       _persistLocal();
@@ -18689,7 +18691,7 @@ function _syncProjToCloud(proj) {
     projData.deletedProcIds = proj.deletedProcIds = _mergeDelIds(proj.deletedProcIds, cloudData.deletedProcIds);
     projData.processes = _mergeProcessesArr(proj.processes, cloudData.processes);
     projData.materialItems = _mergeListById(proj.materialItems, cloudData.materialItems, { newFirst: true, type: 'materialItem' });
-    projData.materialSelections = _mergeMatSelectionsObj(proj.materialSelections, cloudData.materialSelections);
+    projData.materialSelections = _mergeMatSelectionsObj(proj.materialSelections, cloudData.materialSelections, _mergeRoomDels(proj.styleRoomDels, cloudData.styleRoomDels));
     { const _e = _mergeEstimate(proj.estimate, cloudData.estimate); if (_e) projData.estimate = _e; if (proj.estimateSeeded || cloudData.estimateSeeded) projData.estimateSeeded = true; }
     if (proj.scheduleApplied || cloudData.scheduleApplied) projData.scheduleApplied = proj.scheduleApplied || cloudData.scheduleApplied;
     if (proj.furniQuoteApplied || cloudData.furniQuoteApplied) projData.furniQuoteApplied = proj.furniQuoteApplied || cloudData.furniQuoteApplied;
@@ -19203,7 +19205,7 @@ function _applyRemoteDoc(cloudId, data, keepLocal) {
     proj.deletedProcIds = _mergeDelIds(localDelProcIds, remote.deletedProcIds);
     proj.processes = _mergeProcessesArr(localProcesses, remote.processes);
     proj.materialItems = _mergeListById(localMaterialItems, remote.materialItems, { newFirst: true, type: 'materialItem' });
-    proj.materialSelections = _mergeMatSelectionsObj(localMatSelections, remote.materialSelections);
+    proj.materialSelections = _mergeMatSelectionsObj(localMatSelections, remote.materialSelections, proj.styleRoomDels);
     { const _e = _mergeEstimate(localEstimate, remote.estimate); if (_e) proj.estimate = _e; if (localEstSeeded || remote.estimateSeeded) proj.estimateSeeded = true; }
     if (localSchedApplied || remote.scheduleApplied) proj.scheduleApplied = localSchedApplied || remote.scheduleApplied;
     if (localFurniApplied || remote.furniQuoteApplied) proj.furniQuoteApplied = localFurniApplied || remote.furniQuoteApplied;
@@ -19216,6 +19218,7 @@ function _applyRemoteDoc(cloudId, data, keepLocal) {
     try { localStorage.setItem('vibespace', JSON.stringify(state)); } catch(e) { console.warn('[collabListener] 로컬 저장 실패:', e.name); }
     if (getProject() !== proj) return; // 화면에 열린 프로젝트가 아니면 데이터만 갱신 (참여자 표시가 다른 프로젝트 것으로 바뀌는 것 방지)
     renderAll();
+    _refreshStyleViewerIfOpen();
     _refreshProcDetailIfOpen(); // 공정 상세 화면이 열려 있으면 공정기록·체크리스트 사진도 실시간 반영
     updateCollabIndicator(meta.collaborators || [], meta.owner);
     updateCollabMenuBadge();
