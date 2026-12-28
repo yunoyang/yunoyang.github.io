@@ -2476,6 +2476,12 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fd-info { padding:18px 20px 24px; display:flex; flex-direction:column; gap:6px; }
 .fd-info small { font-size:13px; color:#8b95a1; }
 .fd-info h2 { font-size:20px; font-weight:700; color:#111; margin:0; line-height:1.35; }
+.fd-title { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+.fd-title h2 { flex:1; min-width:0; }
+.fd-likers { font-size:13px; color:#8b95a1; }
+.fd-likers:empty { display:none; }
+.fi-like { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-width:44px; height:44px; margin:-10px -10px 0 0; padding:0 10px; border:none; background:none; color:#8b95a1; font-size:14px; font-weight:600; font-family:inherit; cursor:pointer; flex-shrink:0; }
+.fi-like.on { color:#e0245e; }
 .fd-price { font-size:20px; font-weight:700; color:#111; display:flex; align-items:baseline; gap:8px; }
 .fd-price small { font-size:13px; font-weight:500; }
 .fd-chips { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 6px; }
@@ -7415,6 +7421,7 @@ const NOTIF_CATS = {
   activity: { label: '현장 사진 · 기록', desc: '공동작업자가 사진이나 미팅 기록을 올렸을 때' },
   reminder: { label: '일정 리마인더', desc: '공정 시작 전날 · 발주 마감' },
   estimate: { label: '견적 · 스펙북', desc: '견적 수정 · 선택이 필요한 품목' },
+  like:     { label: '제품 좋아요', desc: '공동작업자가 제품에 좋아요를 눌렀을 때' },
 };
 const NOTIF_TYPES = {
   invite:          { cat: 'collab',   icon: '✉️' },
@@ -7422,6 +7429,7 @@ const NOTIF_TYPES = {
   photo:           { cat: 'activity', icon: '📷' },
   meeting:         { cat: 'activity', icon: '📝' },
   booking:         { cat: 'activity', icon: '🧾' },
+  like:            { cat: 'like',     icon: '❤️' },
 };
 let _notifItems = [], _notifUnsub = null, _notifKey = null, _notifPrefs = null;
 function _notifUserKey(email) { return String(email || '').toLowerCase().replace(/\./g, '_'); }
@@ -7461,6 +7469,11 @@ function _notifMeetingAdded(proj, meeting) {
   if (!proj?.cloudId) return;
   const actor = state.user?.name || '공동작업자';
   _vbNotify('meeting', _projMemberEmails(proj), { ..._notifProjInfo(proj), title: proj.name || '미팅 기록', body: `${actor}님이 기록을 남겼어요 · ${meeting.title || '새 기록'}`, tab: 'meeting', refId: meeting.id, groupKey: `meeting:${proj.cloudId}:${state.user?.email || ''}` });
+}
+function _notifProductLiked(proj, it) {
+  if (!proj?.cloudId) return;
+  const actor = state.user?.name || '공동작업자';
+  _vbNotify('like', _projMemberEmails(proj), { ..._notifProjInfo(proj), title: proj.name || '제품 좋아요', body: `${actor}님이 제품을 좋아해요 · ${it.name || '제품'}`, tab: 'furniture', refId: it.id, groupKey: `like:${proj.cloudId}:${state.user?.email || ''}` });
 }
 async function _notifInit() {
   if (!state.loggedIn || !state.user?.email) return;
@@ -7541,7 +7554,7 @@ function openNotifPanel() {
 }
 function closeNotifPanel() { const p = document.getElementById('notif-panel'); if (p) p.style.display = 'none'; }
 function _notifPrefsGet() {
-  const d = { collab: true, activity: true, reminder: true, estimate: true, quiet: true };
+  const d = { collab: true, activity: true, reminder: true, estimate: true, like: true, quiet: true };
   return { ...d, ...(_notifPrefs || {}) };
 }
 async function _notifTogglePref(k) {
@@ -7552,7 +7565,7 @@ async function _notifTogglePref(k) {
 function _renderNotifPanel() {
   const p = document.getElementById('notif-panel'); if (!p) return;
   const pushBanner = _isNativeApp() && _pushState !== 'granted'
-    ? `<div class="np-push"><div style="flex:1;">${_pushState === 'denied' ? '푸시 알림이 꺼져 있어요. 설정 앱 → 바이브스페이스 → 알림에서 켤 수 있어요.' : '초대·현장 사진 소식을 푸시로 받아보세요.'}</div>${_pushState === 'denied' ? '' : '<button onclick="_pushRequest(true)">알림 켜기</button>'}</div>` : '';
+    ? `<div class="np-push"><div style="flex:1;">${_pushState === 'denied' ? '푸시 알림이 꺼져 있어요. 설정 앱 → 바이브스페이스 → 알림에서 켤 수 있어요.' : '초대·현장 사진·제품 좋아요 소식을 푸시로 받아보세요.'}</div>${_pushState === 'denied' ? '' : '<button onclick="_pushRequest(true)">알림 켜기</button>'}</div>` : '';
   if (_notifView === 'settings') {
     const pr = _notifPrefsGet();
     p.innerHTML = `<div class="np-hd"><button class="back-btn" onclick="_notifView='list';_renderNotifPanel()" aria-label="뒤로"><svg class="icon" width="22" height="22" style="stroke-width:2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-chevron-left"/></svg></button><b>알림 설정</b></div>
@@ -7590,6 +7603,7 @@ function _notifRoute(n) {
   if (!proj) { showToastMessage('프로젝트를 찾을 수 없어요'); return; }
   state.currentProjectId = proj.id; save(); goTo('main'); renderAll();
   if (n.tab) { const btn = document.getElementById('tab-btn-' + n.tab); if (btn) switchMainTab(n.tab, btn); }
+  if (n.type === 'like' && n.refId) _openLikedProduct(proj, n.refId);
 }
 // ── 푸시 토큰 (Capacitor PushNotifications) ──
 // iOS는 APNs 토큰, Android는 FCM 토큰이 온다. vb_users/{key}.pushTokens 에 저장.
@@ -18030,6 +18044,18 @@ function _genToken(len = 28) {
 // furnitureItems / contentLinks / meetings 등 "id를 가진 리스트" 전반에 공통 사용
 // 컨텐츠 링크 목록 순서는 추가 시각(addedAt) 기준 — 상품 추가/삭제로 updatedAt이 바뀌어도 순서가 튀지 않도록
 const _contentLinkOrderTs = it => (it && (it.addedAt || it.createdAt || it.updatedAt)) || 0;
+// 제품 좋아요 likes: { 이메일: 시각 } — 누르면 +시각, 취소하면 -시각. 사람마다 가장 최근 값을 채택하므로
+// 제품의 updatedAt과 무관하게 합쳐지고(다른 사람의 가격·메모 수정을 덮지 않음) 취소한 좋아요가 되살아나지 않는다.
+function _mergeProductLikes(a, b) {
+  const out = { ...(a || {}) };
+  Object.entries(b || {}).forEach(([k, v]) => { if (!(k in out) || Math.abs(v) > Math.abs(out[k])) out[k] = v; });
+  return out;
+}
+function _withMergedLikes(pick, a, b) {
+  if (!a.likes && !b.likes) return pick;
+  const likes = _mergeProductLikes(a.likes, b.likes), cur = pick.likes || {}, keys = Object.keys(likes);
+  return keys.length === Object.keys(cur).length && keys.every(k => cur[k] === likes[k]) ? pick : { ...pick, likes };
+}
 function _mergeListById(localArr, cloudArr, opts) {
   opts = opts || {};
   const tsOf = it => (it && (it.updatedAt || it.createdAt || it.addedAt)) || 0;
@@ -18040,7 +18066,8 @@ function _mergeListById(localArr, cloudArr, opts) {
   const merged = cloudArr.map(ci => {
     const li = localArr.find(it => it.id === ci.id);
     if (!li) return ci;
-    return tsOf(li) >= tsOf(ci) ? li : ci;
+    const pick = tsOf(li) >= tsOf(ci) ? li : ci;
+    return opts.type === 'furnitureItem' ? _withMergedLikes(pick, li, ci) : pick;
   });
   const combined = opts.newFirst ? [...localOnly, ...merged] : [...merged, ...localOnly];
   const filtered = opts.type ? combined.filter(it => !_isRecentlyDeletedId(opts.type, it.id)) : combined;
@@ -18516,18 +18543,12 @@ async function _fetchFurnitureFromCloud() {
     const cloudIds = new Set(cloudFurniture.map(it => it.id));
     // 로컬 전용(미업로드) 새 항목은 맨 앞에 유지
     const newLocalOnly = localFurniture.filter(it => !cloudIds.has(it.id));
-    // 타임스탬프 기준: 로컬이 더 최신일 때만 로컬 우선, 클라우드 순서는 유지
-    const existingMerged = cloudFurniture.map(ci => {
-      const li = localFurniture.find(it => it.id === ci.id);
-      if (!li) return ci;
-      const cloudTs = ci.updatedAt || ci.createdAt || 0;
-      const localTs = li.updatedAt || li.createdAt || 0;
-      return localTs >= cloudTs ? li : ci;
-    });
-    const merged = [...newLocalOnly, ...existingMerged];
-    // id + updatedAt 기준으로 변경 여부 감지
-    const localKey = localFurniture.map(i => i.id + (i.updatedAt || i.createdAt || 0)).sort().join();
-    const mergedKey = merged.map(i => i.id + (i.updatedAt || i.createdAt || 0)).sort().join();
+    // 공용 헬퍼로 병합 (최신 우선 + 좋아요는 사람별 병합)
+    const merged = _mergeListById(localFurniture, cloudFurniture, { newFirst: true, type: 'furnitureItem' });
+    // id + updatedAt + 좋아요 기준으로 변경 여부 감지
+    const keyOf = i => i.id + (i.updatedAt || i.createdAt || 0) + Object.entries(i.likes || {}).sort().join('|');
+    const localKey = localFurniture.map(keyOf).sort().join();
+    const mergedKey = merged.map(keyOf).sort().join();
     if (localKey !== mergedKey) {
       proj.furnitureItems = merged;
       _persistLocal(); // 용량 초과 예외로 화면 갱신이 중단되지 않게
@@ -19228,6 +19249,7 @@ function _applyRemoteDoc(cloudId, data, keepLocal) {
     if (getProject() !== proj) return; // 화면에 열린 프로젝트가 아니면 데이터만 갱신 (참여자 표시가 다른 프로젝트 것으로 바뀌는 것 방지)
     renderAll();
     _refreshStyleViewerIfOpen();
+    _fdRefreshLike(); // 제품 상세가 열려 있으면 좋아요만 갱신 (입력 중인 칸은 건드리지 않음)
     _refreshProcDetailIfOpen(); // 공정 상세 화면이 열려 있으면 공정기록·체크리스트 사진도 실시간 반영
     updateCollabIndicator(meta.collaborators || [], meta.owner);
     updateCollabMenuBadge();
@@ -21702,7 +21724,7 @@ function _renderFurnitureCategoryDetail(cat) {
               ${unitPrice ? `<div style="font-size:14px;color:#555;margin-top:4px;">${qty > 1 ? `${unitPrice.toLocaleString()}원 × ${qty} = ${totalPrice.toLocaleString()}원` : `${totalPrice.toLocaleString()}원`}</div>` : ''}
               ${it.size ? `<div style="font-size:14px;color:#aaa;margin-top:2px;">${esc(it.size)}</div>` : ''}
             </div>
-
+            ${_likeBtnHtml(it)}
           </div>
           ${status === '보유중' ? `<div style="margin-top:10px;"><span style="font-size:14px;color:#2e7d32;">보유중</span></div>` : `
           <div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -22584,7 +22606,8 @@ function _fdRender() {
       ${edit ? `<label class="fd-add">＋ 사진 추가<input type="file" accept="image/*" multiple style="display:none" onchange="_fdAddImgs(this)"></label>` : ''}
       <div class="fd-info">
         ${it.brand ? `<small>${esc(it.brand)}</small>` : ''}
-        <h2>${esc(it.name)}</h2>
+        <div class="fd-title"><h2>${esc(it.name)}</h2><span id="fd-like">${_likeBtnHtml(it)}</span></div>
+        <div id="fd-likers" class="fd-likers">${esc(_likersText(it))}</div>
         ${price ? `<div class="fd-price">${(price * qty).toLocaleString()}원${qty > 1 ? `<small>${price.toLocaleString()}원 × ${qty}</small>` : ''}</div>` : ''}
         <div class="fd-chips">
           ${status === '보유중' ? '<span class="fd-chip own">보유중</span>' : `<button class="fd-chip${picked ? ' on' : ''}" ${edit ? `onclick="_toggleFurniturePending('${it.id}');_fdRender()"` : 'disabled'}>${picked ? '✓ 선택 · 예산 포함' : '선택하기'}</button>`}
@@ -22607,6 +22630,43 @@ function _fdRender() {
       ${edit ? `<button class="fd-edit" onclick="_fdClose();_editFurnitureItem('${it.id}')">수정</button>` : ''}
       <button class="ptn-cta" ${it.url ? `onclick="_openProduct('${String(it.url).replace(/'/g, '%27')}')"` : 'disabled'}>${it.url ? (it.bought ? '제품 보러가기' : '구매하기') : '구매 링크 없음'}</button>
     </div>`);
+}
+// ── 제품 좋아요 ──
+function _likeMe() { return String(state.user?.email || '').toLowerCase(); }
+function _likers(it) { return Object.entries(it.likes || {}).filter(([, t]) => t > 0).sort((a, b) => a[1] - b[1]).map(([e]) => e); }
+function _likeBtnHtml(it) {
+  const who = _likers(it), on = !!_likeMe() && who.includes(_likeMe());
+  return `<button class="fi-like${on ? ' on' : ''}" onclick="event.stopPropagation();_toggleProductLike('${it.id}')" aria-label="좋아요" aria-pressed="${on}"><svg width="20" height="20" viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>${who.length || ''}</button>`;
+}
+function _likersText(it) {
+  const proj = getProject(), members = [proj?.owner, ...(proj?.collaborators || [])];
+  const names = _likers(it).map(e => e === _likeMe() ? '나' : (members.find(m => String(m?.email || '').toLowerCase() === e)?.name || e.split('@')[0]));
+  return names.length ? `좋아요 · ${names.join(', ')}` : '';
+}
+function _toggleProductLike(id) {
+  if (!state.loggedIn || !_likeMe()) { openLoginDialog(); return; }
+  const proj = getProject(), it = (proj?.furnitureItems || []).find(i => i.id === id); if (!it) return;
+  const me = _likeMe(), prev = (it.likes || {})[me], on = !(prev > 0);
+  // 기기 시계가 어긋나도 방금 누른 값이 이전 값보다 항상 최신이 되도록
+  const t = Math.max(Date.now(), Math.abs(prev || 0) + 1);
+  it.likes = { ...(it.likes || {}), [me]: on ? t : -t };
+  proj.cloudId ? _persistLocal() : save();
+  renderFurnitureTab(); _fdRefreshLike();
+  if (!proj.cloudId) return;
+  _syncFurnitureToCloud(proj);
+  if (on && prev === undefined) _notifProductLiked(proj, it); // 취소했다 다시 눌러도 알림은 처음 한 번만
+}
+function _fdRefreshLike() {
+  const b = document.getElementById('fd-like'), it = b && _fdItem(); if (!it) return;
+  b.innerHTML = _likeBtnHtml(it);
+  document.getElementById('fd-likers').textContent = _likersText(it);
+}
+// 좋아요 알림을 누르면 그 제품 상세로 — 푸시로 앱을 막 연 경우 최신 목록이 아직 없을 수 있어 잠깐 기다림
+function _openLikedProduct(proj, id, tries = 0) {
+  if (getProject() !== proj) return;
+  const it = (proj.furnitureItems || []).find(i => i.id === id);
+  if (it) { if (!it.deleted) openFurnitureDetail(id); return; }
+  if (tries < 10) setTimeout(() => _openLikedProduct(proj, id, tries + 1), 500);
 }
 function _fdDots(el) {
   const i = Math.round(el.scrollLeft / el.clientWidth);
