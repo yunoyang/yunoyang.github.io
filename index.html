@@ -1444,10 +1444,6 @@ button, input, textarea, select { font-family:var(--font); }
 #ph-selbar .cancel { background:rgba(255,255,255,.18); color:#fff; }
 /* 가구&가전 탭: 카테고리 카드 그리드 (모바일 2열 → PC로 갈수록 더 많은 열) */
 /* 제품 카테고리 카드: 스타일 카드(#style-rooms-container)와 같은 열 수·크기 */
-.furniture-cat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-@media (min-width: 660px) { .furniture-cat-grid { grid-template-columns: 1fr 1fr; gap: 10px; } }
-@media (min-width: 1000px) { .furniture-cat-grid { grid-template-columns: repeat(3, 1fr); } }
-@media (min-width: 1300px) { .furniture-cat-grid { grid-template-columns: repeat(4, 1fr); } }
 .specbook-card {
   background: #fff; border-radius: 14px; border: 1px solid #eef0f5;
   overflow: hidden; cursor: pointer; -webkit-tap-highlight-color: transparent;
@@ -2319,7 +2315,7 @@ body.vs2-info #form-view-panel { padding-top:0 !important; padding-bottom:calc(1
 }
 /* PC 상세 화면도 홈과 같은 간격: 콘텐츠 최대 1440px 가운데, 좌우 32px */
 @media (min-width:1024px) {
-  #screen-proc-detail > *, #screen-furniture-detail > * { width:100%; max-width:1440px; margin-left:auto !important; margin-right:auto !important; padding-left:32px !important; padding-right:32px !important; box-sizing:border-box; }
+  #screen-proc-detail > * { width:100%; max-width:1440px; margin-left:auto !important; margin-right:auto !important; padding-left:32px !important; padding-right:32px !important; box-sizing:border-box; }
 }
 .vs2-menu-title { display:none; }
 .vs2-title-chev { display:none; flex-shrink:0; margin-left:4px; }
@@ -2489,24 +2485,49 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fd-chip.on { border-color:#2e7d32; background:#f0faf0; color:#2e7d32; }
 .fd-chip.bought { border-color:#111; background:#111; color:#fff; }
 .fd-chip.own { display:inline-flex; align-items:center; color:#2e7d32; }
-.fcat-list { display:grid; background:#fff; border-radius:16px; border:1px solid #eef0f5; overflow:hidden; margin-top:12px; }
-.fcat-row { display:flex; align-items:center; gap:16px; width:100%; padding:16px 18px; border:none; border-top:1px solid #f2f3f5; background:none; font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
-.fcat-row:first-child { border-top:none; }
 .fcat-add { display:block; width:100%; margin-top:12px; padding:14px; border:1.5px dashed #d1d6db; border-radius:14px; background:#fff; font-family:inherit; font-size:14px; font-weight:600; color:#4e5968; cursor:pointer; }
-.fcat-row:active { background:#f7f8fa; }
-.fcat-thumb { width:90px; height:90px; border-radius:14px; overflow:hidden; background:#f2f4f6; flex:none; display:flex; align-items:center; justify-content:center; }
-.fcat-thumb img { width:100%; height:100%; object-fit:cover; }
-.fcat-txt { flex:1; min-width:0; display:grid; gap:6px; }
-.fcat-txt b { font-size:17px; font-weight:600; color:#111; }
-.fcat-txt small { font-size:13px; color:#6b7684; display:flex; gap:6px; flex-wrap:wrap; }
-.fcat-row > svg { margin-left:-12px; flex:none; } /* 가격과 꺽쇠를 붙임 */
-.fcat-txt .fcat-pm { display:none; }
-@media (max-width:640px) { /* 모바일: 가격은 카테고리·구매상태 아래 줄로 */
-  .fcat-row > em { display:none; }
-  .fcat-row > svg { margin-left:0; }
-  .fcat-txt .fcat-pm { display:block; font-size:16px; margin-top:2px; }
+/* 제품 탭: 예산 요약 + 카테고리 칩 + 사진 카드 그리드 */
+.fshop-sum { display:grid; grid-template-columns:repeat(3, auto); justify-content:space-between; gap:12px; padding:14px 16px; border:1px solid #eef0f5; border-radius:14px; }
+.fshop-sum > div { min-width:0; }
+.fshop-sum span { display:block; margin-bottom:3px; font-size:12px; color:#6b7684; }
+.fshop-sum b { font-size:15px; font-weight:700; color:#111; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fshop-sum small { margin-left:4px; font-size:12px; font-weight:500; color:#6b7684; }
+.fshop-chips { display:flex; gap:8px; margin:0 -14px; padding:16px 14px 4px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
+.fshop-chips::-webkit-scrollbar { display:none; }
+.fshop-chip { flex:none; height:40px; padding:0 16px; border:1px solid #e5e8eb; border-radius:20px; background:#fff; font-family:inherit; font-size:14px; font-weight:500; color:#333d4b; white-space:nowrap; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.fshop-chip.on { border-color:#111; background:#111; color:#fff; font-weight:700; }
+.fshop-chip.add { border-style:dashed; border-color:#d1d6db; color:#6b7684; }
+.fshop-bar { display:flex; align-items:center; gap:8px; min-height:44px; font-size:14px; color:#6b7684; }
+.fshop-bar b { color:#111; font-weight:700; }
+.fshop-bar button { display:inline-flex; align-items:center; gap:5px; height:44px; margin-left:auto; padding:0 4px; border:none; background:none; font-family:inherit; font-size:14px; font-weight:500; color:#333d4b; cursor:pointer; }
+.fshop-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:24px 12px; }
+.fshop-card { min-width:0; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.fshop-img { position:relative; aspect-ratio:1; border-radius:12px; overflow:hidden; background:#f2f4f6; display:flex; align-items:center; justify-content:center; }
+.fshop-img > img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.fshop-tag { position:absolute; left:0; top:0; padding:6px 10px; border-bottom-right-radius:12px; background:#111; color:#fff; font-size:12px; font-weight:700; }
+.fshop-tag.own { background:#2e7d32; }
+.fshop-img .fi-like { position:absolute; right:8px; bottom:8px; min-width:36px; height:36px; margin:0; padding:0 8px; border-radius:18px; background:rgba(0,0,0,.38); color:#fff; font-size:13px; }
+.fshop-img .fi-like::after { content:''; position:absolute; inset:-6px; } /* 터치 영역 */
+.fshop-img .fi-like.on { background:#fff; color:#e0245e; box-shadow:0 1px 4px rgba(0,0,0,.16); }
+.fshop-txt { padding:10px 4px 0; }
+.fshop-brand { margin-bottom:2px; font-size:12px; color:#6b7684; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fshop-name { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:14px; line-height:1.4; color:#222; word-break:break-word; }
+.fshop-price { margin-top:4px; font-size:17px; font-weight:700; color:#111; font-variant-numeric:tabular-nums; }
+.fshop-price span { font-size:.85em; font-weight:600; }
+.fshop-sub { margin-top:2px; font-size:12px; color:#6b7684; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fshop-pick { height:36px; margin-top:8px; padding:0 14px; border:1px solid #d1d6db; border-radius:18px; background:#fff; font-family:inherit; font-size:13px; font-weight:600; color:#4e5968; cursor:pointer; }
+.fshop-pick.on { border-color:#2e7d32; background:#f0faf0; color:#2e7d32; }
+.fshop-empty { padding:60px 20px; text-align:center; font-size:14px; color:#6b7684; }
+@media (min-width:660px) { .fshop-grid { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:32px 16px; } }
+@media (min-width:1024px) {
+  .fshop-sum { justify-content:start; gap:56px; padding:16px 20px; }
+  .fshop-chips { flex-wrap:wrap; overflow:visible; }
+  #tab-furniture .fshop-chips { margin:0; padding-left:0; padding-right:0; }
+  .fshop-grid { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:40px 20px; }
+  .fshop-name { font-size:15px; }
+  .fshop-price { font-size:19px; }
 }
-.fcat-row em { font-style:normal; font-size:16px; font-weight:600; color:#333; white-space:nowrap; font-variant-numeric:tabular-nums; }
+@media (min-width:1300px) { .fshop-grid { grid-template-columns:repeat(5, minmax(0, 1fr)); } }
 .fd-order { margin-top:16px; display:grid; gap:10px; padding:16px; border-radius:14px; background:#f6f8fa; }
 .fd-order b { font-size:15px; }
 .fd-order label { display:flex; align-items:center; gap:12px; }
@@ -6303,27 +6324,6 @@ body.vs2-on .floating-group { bottom:calc(90px + env(safe-area-inset-bottom,0px)
       <button class="btn-confirm" onclick="_confirmSingleDate()">확인</button>
     </div>
   </div>
-</div>
-
-<!-- Furniture Category Detail Screen -->
-<div id="screen-furniture-detail" style="position:fixed;top:0;left:0;right:0;bottom:0;background:#f7f8fa;z-index:8500;transform:translateY(100%);transition:transform .35s cubic-bezier(.32,1,.64,1);display:flex;flex-direction:column;overflow:hidden;pointer-events:none;">
-  <div style="display:flex;align-items:center;gap:8px;padding:16px 16px 14px;background:#fff;border-bottom:1px solid #eef0f5;flex-shrink:0;padding-top:max(16px,env(safe-area-inset-top));">
-    <button onclick="_closeFurnitureCategoryDetail()" style="width:36px;height:36px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;margin-left:-4px;">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-    </button>
-    <span id="furniture-detail-title" style="flex-shrink:0;font-size:17px;font-weight:600;color:#111;"></span>
-    <span id="furniture-detail-total" style="flex:1;min-width:0;font-size:17px;font-weight:600;color:#111;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
-    <div style="display:flex;align-items:center;gap:2px;">
-      <span id="furniture-detail-count" style="font-size:13px;color:#aaa;"></span>
-      <button onclick="_furnShareCategory()" aria-label="카테고리 링크 공유" style="width:28px;height:28px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg>
-      </button>
-      <button onclick="_openAddFurnitureItemForCurrentCategory()" style="width:28px;height:28px;background:none;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-    </div>
-  </div>
-  <div id="furniture-detail-content" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 16px 100px;"></div>
 </div>
 
 <!-- Site Photos Group Detail -->
@@ -21626,7 +21626,7 @@ function _promptFurnCat() {
   return name;
 }
 function _addFurnitureCategory() {
-  const name = _promptFurnCat(); if (name) _openFurnitureCategoryDetail(name);
+  const name = _promptFurnCat(); if (name) _setFurnitureCategory(name);
 }
 // 제품이 없는, 직접 만든 카테고리만 삭제 가능
 function _deleteFurnitureCategory() {
@@ -21634,7 +21634,7 @@ function _deleteFurnitureCategory() {
   if (_getFurnitureItems().some(it => (it.category || '기타') === cat)) { showToastMessage('제품이 있는 카테고리는 삭제할 수 없어요'); return; }
   if (!confirm(`'${cat}' 카테고리를 삭제할까요?`)) return;
   (proj.furnCats || []).forEach(c => { if (_furnCatName(c.name) === cat) { c.deleted = true; c.updatedAt = Date.now(); } });
-  _saveFurnCats(proj); _closeFurnitureCategoryDetail();
+  _saveFurnCats(proj); _setFurnitureCategory(null);
   showToastMessage(_ti('check') + '카테고리를 삭제했어요');
 }
 // 제품 추가·수정 창의 카테고리 선택
@@ -21664,159 +21664,83 @@ function _getFurnitureStatus(it) {
   return it.purchased ? '보유중' : '미선택';
 }
 
-let _furnitureCategoryView = null; // null = 카테고리 목록, string = 해당 카테고리 상세
+let _furnitureCategoryView = null; // null = 전체, string = 선택한 카테고리
+let _furnitureViewProj = null;      // 프로젝트를 바꾸면 '전체'부터 다시 보여줌
+
+function _setFurnitureCategory(cat) {
+  _furnitureCategoryView = cat || null;
+  renderFurnitureTab();
+  // 고른 칩이 가로 스크롤 밖에 있으면 보이게
+  const row = document.querySelector('#furniture-list .fshop-chips'), on = row?.querySelector('.on');
+  if (on) row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+}
+
+// 제품 카드: 정사각형 사진(하트) + 제품명 + 가격 + 선택(예산 포함)
+function _furnitureCardHtml(it) {
+  const status = _getFurnitureStatus(it), picked = status === '구매예정';
+  const qty = it.qty || 1, price = it.price || 0;
+  const sub = [qty > 1 && price ? `${price.toLocaleString()}원 × ${qty}` : qty > 1 ? `${qty}개` : '', it.size].filter(Boolean).join(' · ');
+  return `<div class="fshop-card" onclick="openFurnitureDetail('${it.id}')">
+    <div class="fshop-img">
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#c4c9cf" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+      ${it.imageUrl ? `<img src="${esc(it.imageUrl).replace(/"/g, '&quot;')}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+      ${it.bought ? '<span class="fshop-tag">구매완료</span>' : status === '보유중' ? '<span class="fshop-tag own">보유중</span>' : ''}
+      ${_likeBtnHtml(it)}
+    </div>
+    <div class="fshop-txt">
+      ${it.brand ? `<div class="fshop-brand">${esc(it.brand)}</div>` : ''}
+      <div class="fshop-name">${esc(it.name)}</div>
+      ${price ? `<div class="fshop-price">${(price * qty).toLocaleString()}<span>원</span></div>` : ''}
+      ${sub ? `<div class="fshop-sub">${esc(sub)}</div>` : ''}
+      ${status !== '보유중' && (picked || canEdit()) ? `<button class="fshop-pick${picked ? ' on' : ''}" aria-pressed="${picked}" ${canEdit() ? `onclick="event.stopPropagation();_toggleFurniturePending('${it.id}')"` : 'disabled'}>${picked ? `✓ 선택${price ? ' · 예산 포함' : ''}` : '선택'}</button>` : ''}
+    </div>
+  </div>`;
+}
 
 function renderFurnitureTab() {
-  if (_furnitureCategoryView) {
-    _renderFurnitureCategoryDetail(_furnitureCategoryView);
-  } else {
-    _renderFurnitureCategoryGrid();
-  }
-}
-
-function _renderFurnitureCategoryGrid() {
   const el = document.getElementById('furniture-list');
   if (!el) return;
-  const items = _getFurnitureItems();
-  const pendingItems = items.filter(it => _getFurnitureStatus(it) === '구매예정');
-  const pendingTotal = pendingItems.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
-  const boughtItems = items.filter(it => it.bought);
-  const boughtTotal = boughtItems.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
+  const proj = getProject(), edit = canEdit(), items = _getFurnitureItems();
+  if (_furnitureViewProj !== state.currentProjectId) { _furnitureViewProj = state.currentProjectId; _furnitureCategoryView = null; }
+  const isPicked = it => _getFurnitureStatus(it) === '구매예정';
+  const sum = its => its.reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
+  const won = n => n ? n.toLocaleString() + '원' : '—';
+  const picked = items.filter(isPicked), bought = items.filter(it => it.bought);
+  const pickedSum = sum(picked), boughtSum = sum(bought);
 
-  // 카테고리별 그룹핑
-  const catMap = {};
-  items.forEach(it => {
-    const cat = it.category || '기타';
-    if (!catMap[cat]) catMap[cat] = [];
-    catMap[cat].push(it);
-  });
+  // 칩: 제품이 있는 카테고리 + 직접 만든 카테고리(제품이 없어도 표시)
+  const used = new Set([...items.map(it => it.category || '기타'), ..._customFurnCats()]);
+  const cats = _allFurnCats().filter(c => used.has(c));
+  if (_furnitureCategoryView && !cats.includes(_furnitureCategoryView)) _furnitureCategoryView = null; // 다른 기기에서 삭제·이동된 경우
+  const cat = _furnitureCategoryView;
+  const chip = (c, label) => `<button class="fshop-chip${c === cat ? ' on' : ''}" aria-pressed="${c === cat}" data-cat="${esc(c || '').replace(/"/g, '&quot;')}" onclick="_setFurnitureCategory(this.dataset.cat)">${esc(label)}</button>`;
 
-  // 직접 만든 카테고리는 제품이 없어도 목록 끝에 보여줌
-  _customFurnCats().forEach(c => { if (!catMap[c]) catMap[c] = []; });
-  const cats = Object.keys(catMap);
-
-  const catCardHtml = (cat) => {
-    const catItems = catMap[cat];
-    const pendingCount = catItems.filter(it => _getFurnitureStatus(it) === '구매예정').length;
-    const totalCount = catItems.length;
-
-    const sep = `<span style="color:#ddd;">|</span>`;
-    const metaParts = [`<span>제품 ${totalCount}개</span>`];
-    if (pendingCount > 0) metaParts.push(`<span style="color:#2e7d32;">구매예정 ${pendingCount}개</span>`);
-    const meta = metaParts.join(sep);
-
-    // 썸네일 1장: 최근 구매완료한 제품 이미지 → 없으면 가장 최근에 올린 제품 이미지
-    const withImg = catItems.map((it, i) => ({ it, i })).filter(x => x.it.imageUrl);
-    const boughtPick = withImg.filter(x => x.it.bought).sort((a, b) => (b.it.boughtAt || 0) - (a.it.boughtAt || 0) || b.i - a.i)[0];
-    const ts = it => it.createdAt || it.addedAt || (+String(it.id || '').split('_')[1] || 0);
-    const recentPick = withImg.sort((a, b) => ts(b.it) - ts(a.it))[0];
-    const pick = boughtPick || recentPick;
-    const thumb = pick ? `<img src="${esc(pick.it.imageUrl)}" alt="" loading="lazy" onerror="this.style.opacity=0">` : '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#c4c9cf" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>';
-    const boughtN = catItems.filter(it => it.bought).length;
-    const sum = catItems.filter(it => _getFurnitureStatus(it) === '구매예정').reduce((a, it) => a + (it.price || 0) * (it.qty || 1), 0);
-    return `
-      <button class="fcat-row" onclick="_openFurnitureCategoryDetail('${esc(cat)}')">
-        <span class="fcat-thumb">${thumb}</span>
-        <span class="fcat-txt"><b>${esc(cat)}</b><small>${meta}${boughtN ? `${sep}<span style="color:#111;">구매완료 ${boughtN}개</span>` : ''}</small>${sum ? `<em class="fcat-pm">${sum.toLocaleString()}원</em>` : ''}</span>
-        ${sum ? `<em>${sum.toLocaleString()}원</em>` : ''}
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b0b8c1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-      </button>`;
-  };
+  // 카테고리 안에서는 선택(예산 포함) 제품을 맨 위로, 전체는 최신순
+  const list = cat ? items.filter(it => (it.category || '기타') === cat).sort((a, b) => isPicked(b) - isPicked(a)) : items;
+  const catSum = sum(list.filter(isPicked));
 
   // 추천 배너는 아직 제품이 하나도 없는 프로젝트에만
-  const _recN = getProject() && !items.length ? _catRecommend(getProject()).length : 0;
+  const recN = proj && !items.length ? _catRecommend(proj).length : 0;
+  const chipX = el.querySelector('.fshop-chips')?.scrollLeft || 0;
   el.innerHTML = `
-    ${_recN ? `<button class="cat-banner" onclick="openProductCatalog()"><span><b>우리 집 맞춤 추천 제품 ${_recN}개</b><small>평형과 공정에 맞춰 필요한 제품과 수량을 골라 드려요</small></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>` : ''}
-    <div style="background:#fff;border-radius:16px;padding:16px 18px;margin-bottom:4px;border:1px solid #eef0f5;">
-      <div style="font-size:14px;font-weight:600;color:#111;margin-bottom:10px;">예산 현황</div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-        <span style="font-size:13px;color:#888;">구매예정 총액</span>
-        <span style="font-size:16px;font-weight:400;color:#222;">${pendingTotal ? pendingTotal.toLocaleString()+'원' : '—'}</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-        <span style="font-size:13px;color:#888;">구매완료 금액</span>
-        <span style="font-size:16px;font-weight:600;color:#111;">${boughtTotal ? boughtTotal.toLocaleString()+'원' : '—'}${pendingTotal && boughtTotal ? `<small style="font-size:12px;color:#888;font-weight:400;margin-left:6px;">${Math.round(boughtTotal / pendingTotal * 100)}%</small>` : ''}</span>
-      </div>
-      <div style="display:flex;justify-content:space-between;">
-        <span style="font-size:13px;color:#888;">제품 현황</span>
-        <span style="font-size:13px;color:#555;">구매완료 <b style="color:#111;">${boughtItems.length}개</b> · 구매예정 ${pendingItems.length}개 · 총 ${items.length}개</span>
-      </div>
+    ${recN ? `<button class="cat-banner" onclick="openProductCatalog()"><span><b>우리 집 맞춤 추천 제품 ${recN}개</b><small>평형과 공정에 맞춰 필요한 제품과 수량을 골라 드려요</small></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></button>` : ''}
+    <div class="fshop-sum">
+      <div><span>구매예정 ${picked.length}개</span><b>${won(pickedSum)}</b></div>
+      <div><span>구매완료 ${bought.length}개</span><b>${won(boughtSum)}</b>${pickedSum && boughtSum ? `<small>${Math.round(boughtSum / pickedSum * 100)}%</small>` : ''}</div>
+      <div><span>전체 제품</span><b>${items.length}개</b></div>
     </div>
-    ${cats.length === 0
-      ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">아직 등록된 제품이 없습니다</div>`
-      : `<div class="fcat-list">${cats.map(c => catCardHtml(c)).join('')}</div>`
-    }
-    ${canEdit() ? `<button class="fcat-add" onclick="_addFurnitureCategory()">＋ 카테고리 추가</button>` : ''}
+    <div class="fshop-chips">
+      ${chip(null, '전체')}${cats.map(c => chip(c, c)).join('')}
+      ${edit ? '<button class="fshop-chip add" onclick="_addFurnitureCategory()">＋ 카테고리 추가</button>' : ''}
+    </div>
+    <div class="fshop-bar">
+      <span><b>${esc(cat || '전체')}</b> ${list.length}개${cat && catSum ? ` · 선택 ${catSum.toLocaleString()}원` : ''}</span>
+      ${cat && items.length ? `<button onclick="_furnShareCategory()" aria-label="제품 목록 링크 공유"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/></svg>공유</button>` : ''}
+    </div>
+    ${list.length ? `<div class="fshop-grid">${list.map(_furnitureCardHtml).join('')}</div>`
+      : `<div class="fshop-empty">${cat ? '이 카테고리에 제품이 없습니다' : '아직 등록된 제품이 없습니다'}${edit ? `<br><button class="fcat-add" style="max-width:240px;margin:16px auto 0;" onclick="openAddFurnitureItem()">＋ 제품 추가</button>${cat && _customFurnCats().includes(cat) ? `<button onclick="_deleteFurnitureCategory()" style="margin-top:14px;padding:12px;border:none;background:none;font:inherit;color:#e5484d;cursor:pointer;">카테고리 삭제</button>` : ''}` : ''}</div>`}
   `;
-}
-
-function _openFurnitureCategoryDetail(cat) {
-  _furnitureCategoryView = cat;
-  _renderFurnitureCategoryDetail(cat);
-  const scr = document.getElementById('screen-furniture-detail');
-  if (scr) { scr.style.transform = 'translateY(0)'; scr.style.pointerEvents = 'auto'; }
-}
-
-function _closeFurnitureCategoryDetail() {
-  _furnitureCategoryView = null;
-  const scr = document.getElementById('screen-furniture-detail');
-  if (scr) { scr.style.transform = 'translateY(100%)'; scr.style.pointerEvents = 'none'; }
-  _renderFurnitureCategoryGrid();
-}
-
-function _renderFurnitureCategoryDetail(cat) {
-  const el = document.getElementById('furniture-detail-content');
-  if (!el) return;
-  const titleEl = document.getElementById('furniture-detail-title');
-  const countEl = document.getElementById('furniture-detail-count');
-  const items = _getFurnitureItems().filter(it => (it.category || '기타') === cat);
-  if (titleEl) titleEl.textContent = cat;
-  if (countEl) countEl.textContent = items.length + '개';
-  const totalEl = document.getElementById('furniture-detail-total');
-  // 선택(구매예정 = 예산 포함) 제품만 합산
-  const catTotal = items.filter(it => _getFurnitureStatus(it) === '구매예정').reduce((s, it) => s + (it.price || 0) * (it.qty || 1), 0);
-  if (totalEl) totalEl.textContent = catTotal ? catTotal.toLocaleString() + '원' : '';
-
-  const rowHtml = (it) => {
-    const status = _getFurnitureStatus(it);
-    const isPending = status === '구매예정';
-    const qty = it.qty || 1;
-    const unitPrice = it.price || 0;
-    const totalPrice = unitPrice * qty;
-
-    const imgBlock = it.imageUrl
-      ? `<img src="${it.imageUrl}" alt="${esc(it.name)}" style="width:120px;height:120px;object-fit:cover;border-radius:10px;border:1px solid #eef0f5;flex-shrink:0;">`
-      : `<div style="width:120px;height:120px;border-radius:10px;border:1px solid #eef0f5;background:#f2f3f5;flex-shrink:0;display:flex;align-items:center;justify-content:center;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#d0d5e0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></div>`;
-
-    return `
-      <div onclick="openFurnitureDetail('${it.id}')" style="background:#fff;border-radius:14px;border:1px solid #eef0f5;padding:14px;display:flex;gap:14px;align-items:flex-start;cursor:pointer;">
-        ${imgBlock}
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:4px;">
-            <div style="min-width:0;flex:1;">
-              ${it.brand ? `<div style="font-size:13px;color:#aaa;margin-bottom:2px;">${esc(it.brand)}</div>` : ''}
-              <div style="font-size:16px;font-weight:500;color:#111;line-height:1.3;">${esc(it.name)}</div>
-              ${unitPrice ? `<div style="font-size:14px;color:#555;margin-top:4px;">${qty > 1 ? `${unitPrice.toLocaleString()}원 × ${qty} = ${totalPrice.toLocaleString()}원` : `${totalPrice.toLocaleString()}원`}</div>` : ''}
-              ${it.size ? `<div style="font-size:14px;color:#aaa;margin-top:2px;">${esc(it.size)}</div>` : ''}
-            </div>
-            ${_likeBtnHtml(it)}
-          </div>
-          ${status === '보유중' ? `<div style="margin-top:10px;"><span style="font-size:14px;color:#2e7d32;">보유중</span></div>` : `
-          <div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <button onclick="event.stopPropagation();_toggleFurniturePending('${it.id}')" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:20px;border:1.5px solid ${isPending ? '#2e7d32' : '#ddd'};background:${isPending ? '#f0faf0' : '#fff'};font-size:14px;font-weight:${isPending ? '600' : '500'};color:${isPending ? '#2e7d32' : '#888'};cursor:pointer;font-family:var(--font);">
-              ${isPending ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#2e7d32" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>` : ''}
-              선택${isPending && unitPrice ? ' · 예산 포함' : ''}
-            </button>
-            ${it.bought ? `<button onclick="event.stopPropagation();_fdId='${it.id}';_fdToggleBought();_renderFurnitureCategoryDetail(_furnitureCategoryView)" style="display:inline-flex;align-items:center;gap:5px;padding:6px 14px;border-radius:20px;border:1.5px solid #111;background:#111;font-size:14px;font-weight:600;color:#fff;cursor:pointer;font-family:var(--font);"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>구매완료</button>` : ''}
-          </div>`}
-        </div>
-      </div>`;
-  };
-
-  el.innerHTML = items.length === 0
-    ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">이 카테고리에 제품이 없습니다${canEdit() ? `<br><button class="fcat-add" style="max-width:240px;margin:16px auto 0;" onclick="_openAddFurnitureItemForCurrentCategory()">＋ 제품 추가</button>${_customFurnCats().includes(cat) ? `<button onclick="_deleteFurnitureCategory()" style="margin-top:14px;padding:8px 12px;border:none;background:none;font:inherit;color:#e5484d;cursor:pointer;">카테고리 삭제</button>` : ''}` : ''}</div>`
-    // 선택(구매예정 = 예산 포함) 제품을 맨 위로, 그 안에선 기존 순서 유지
-    : `<div style="display:flex;flex-direction:column;gap:10px;">${[...items].sort((a, b) => (_getFurnitureStatus(b) === '구매예정') - (_getFurnitureStatus(a) === '구매예정')).map(it => rowHtml(it)).join('')}</div>`;
+  const row = el.querySelector('.fshop-chips'); if (row && chipX) row.scrollLeft = chipX;
 }
 
 // 카테고리별 공유 링크: 제품 목록 스냅샷을 vb_exports에 저장 (프로젝트명·연락처 제외)
@@ -22656,7 +22580,7 @@ function openFurnitureDetail(id) {
 function _fdClose(fromPop) {
   const pg = document.getElementById('fd-page'); if (!pg) return;
   pg.classList.remove('on'); setTimeout(() => pg.remove(), 260);
-  try { renderFurnitureTab(); const c = document.getElementById('furniture-detail-title')?.textContent; if (c && typeof _renderFurnitureCategoryDetail === 'function') _renderFurnitureCategoryDetail(c); } catch (e) {}
+  try { renderFurnitureTab(); } catch (e) {}
   if (!fromPop && history.state?.fd) history.back();
 }
 window.addEventListener('popstate', () => { if (document.getElementById('fd-page')) _fdClose(true); });
@@ -22898,11 +22822,7 @@ function _editFurnitureItem(id) {
 
 function openAddFurnitureItem() {
   _openFurnitureDlg(null);
-}
-
-function _openAddFurnitureItemForCurrentCategory() {
-  _openFurnitureDlg(null);
-  if (_furnitureCategoryView) {
+  if (_furnitureCategoryView) { // 보고 있던 카테고리를 기본값으로
     const sel = document.getElementById('fi-category');
     if (sel) sel.value = sel.dataset.prev = _furnitureCategoryView;
   }
