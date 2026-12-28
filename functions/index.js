@@ -14,7 +14,7 @@ const APNS_KEY = defineSecret('APNS_KEY');       // .p8 파일 내용
 const APNS_KEY_ID = defineSecret('APNS_KEY_ID'); // 10자리 Key ID
 const APNS_TEAM_ID = defineSecret('APNS_TEAM_ID');
 const BUNDLE_ID = 'com.vibespace.app';
-const APNS_HOST = process.env.APNS_SANDBOX === '1' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
+const APNS_PROD = 'https://api.push.apple.com', APNS_SANDBOX = 'https://api.sandbox.push.apple.com';
 const REGION = 'asia-northeast3';
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
@@ -30,9 +30,14 @@ function apnsJwt() {
   _jwt = unsigned + '.' + sig; _jwtAt = Date.now();
   return _jwt;
 }
-function sendApns(token, payload) {
+// Xcode로 설치한 앱의 토큰은 sandbox에서만, TestFlight·App Store 토큰은 production에서만 유효 → 토큰이 안 맞으면 다른 쪽으로 한 번 더
+async function sendApns(token, payload) {
+  const r = await sendApnsTo(APNS_PROD, token, payload);
+  return /BadDeviceToken/.test(r.body || '') ? sendApnsTo(APNS_SANDBOX, token, payload) : r;
+}
+function sendApnsTo(host, token, payload) {
   return new Promise(resolve => {
-    const client = http2.connect(APNS_HOST);
+    const client = http2.connect(host);
     client.on('error', () => resolve({ ok: false }));
     const req = client.request({ ':method': 'POST', ':path': `/3/device/${token}`, authorization: `bearer ${apnsJwt()}`, 'apns-topic': BUNDLE_ID, 'apns-push-type': 'alert', 'apns-priority': '10', 'content-type': 'application/json' });
     let status = 0, body = '';
@@ -71,9 +76,10 @@ exports.onNotificationCreated = onDocumentCreated({ document: 'vb_notifications/
   const n = snap.data();
   // 묶음: 같은 groupKey로 5분 안에 이미 푸시가 나갔으면 이번 건은 알림함에만 남김
   if (n.groupKey) {
-    const since = admin.firestore.Timestamp.fromMillis(Date.now() - GROUP_WINDOW_MS);
-    const recent = await db.collection('vb_notifications').where('to', '==', n.to).where('groupKey', '==', n.groupKey).where('pushedAt', '>=', since).limit(1).get();
-    if (!recent.empty) { await snap.ref.update({ push: 'grouped' }); return; }
+    // 시각은 코드에서 거름 (pushedAt 범위 조건을 쿼리에 넣으면 복합 색인이 필요)
+    const since = Date.now() - GROUP_WINDOW_MS;
+    const same = await db.collection('vb_notifications').where('to', '==', n.to).where('groupKey', '==', n.groupKey).select('pushedAt').get();
+    if (same.docs.some(d => (d.data().pushedAt?.toMillis?.() || 0) >= since)) { await snap.ref.update({ push: 'grouped' }); return; }
   }
   const u = (await db.collection('vb_users').doc(n.to).get()).data() || {};
   const prefs = { quiet: true, ...(u.notifPrefs || {}) };

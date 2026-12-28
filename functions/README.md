@@ -22,6 +22,5 @@ firebase functions:secrets:set APNS_TEAM_ID     # 유료 팀 ID
 firebase deploy --only functions
 ```
 - 보안 규칙: `firestore.rules.snippet` 내용을 Firebase 콘솔 → Firestore → 규칙에 추가하고 게시
-- 색인: 처음 함수가 돌 때 로그에 나오는 "create index" 링크를 눌러 복합 색인 생성
-  (`to + groupKey + pushedAt`, `to + read`)
-- Xcode에서 개발용으로 설치한 앱은 sandbox APNs를 씁니다. 그 기기로 테스트할 땐 함수 환경변수 `APNS_SANDBOX=1`
+- 색인: 따로 만들 필요 없음 (쿼리가 모두 일치 조건)
+- Xcode로 설치한 앱(sandbox)과 TestFlight·App Store 앱(production)은 함수가 자동으로 구분해 발송
