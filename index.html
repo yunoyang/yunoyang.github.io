@@ -2492,6 +2492,7 @@ body.vs2-on.vs2-sub #vs2-nav .vs2-nav-btn.on { background:none; }
 .fcat-list { display:grid; background:#fff; border-radius:16px; border:1px solid #eef0f5; overflow:hidden; margin-top:12px; }
 .fcat-row { display:flex; align-items:center; gap:16px; width:100%; padding:16px 18px; border:none; border-top:1px solid #f2f3f5; background:none; font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .fcat-row:first-child { border-top:none; }
+.fcat-add { display:block; width:100%; margin-top:12px; padding:14px; border:1.5px dashed #d1d6db; border-radius:14px; background:#fff; font-family:inherit; font-size:14px; font-weight:600; color:#4e5968; cursor:pointer; }
 .fcat-row:active { background:#f7f8fa; }
 .fcat-thumb { width:90px; height:90px; border-radius:14px; overflow:hidden; background:#f2f4f6; flex:none; display:flex; align-items:center; justify-content:center; }
 .fcat-thumb img { width:100%; height:100%; object-fit:cover; }
@@ -5712,7 +5713,7 @@ body.vs2-on .floating-group { bottom:calc(90px + env(safe-area-inset-bottom,0px)
       <button onclick="_closeFurnitureDlg()" style="background:none;border:none;padding:4px;cursor:pointer;"><svg class="icon" width="20" height="20"><use href="#icon-x"/></svg></button>
     </div>
     <div style="padding:6px 18px 4px;display:flex;flex-direction:column;gap:10px;overflow-y:auto;flex:1;">
-      <select id="fi-category" style="padding:11px 14px;border:1.5px solid #e5e5ec;border-radius:12px;font-size:14px;font-family:var(--font);background:#fff;color:#222;"></select>
+      <select id="fi-category" onchange="_onFiCategory(this)" style="padding:11px 14px;border:1.5px solid #e5e5ec;border-radius:12px;font-size:14px;font-family:var(--font);background:#fff;color:#222;"></select>
       <input id="fi-name" type="text" placeholder="제품명 *" style="padding:12px 14px;border:1.5px solid #e5e5ec;border-radius:12px;font-size:14px;font-family:var(--font);">
       <input id="fi-brand" type="text" placeholder="브랜드 (선택)" style="padding:12px 14px;border:1.5px solid #e5e5ec;border-radius:12px;font-size:14px;font-family:var(--font);">
       <!-- 상태 세그먼트 토글 -->
@@ -18449,6 +18450,7 @@ function _mergeLocalPreserve(cp, localProjs) {
   merged.styleRooms = _mergeStyleRoomsArr(local.styleRooms, cp.styleRooms, merged.styleRoomDels);
   merged.contentLinks = _mergeListById(local.contentLinks, cp.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
   merged.furnitureItems = _mergeListById(local.furnitureItems, cp.furnitureItems, { newFirst: true, type: 'furnitureItem' });
+  if (local.furnCats || cp.furnCats) merged.furnCats = _mergeFurnCats(local.furnCats, cp.furnCats); // 직접 만든 제품 카테고리
   merged.meetings = _mergeListById(local.meetings, cp.meetings, { sortByTsDesc: true, type: 'meeting' });
   merged.deletedProcIds = _mergeDelIds(local.deletedProcIds, cp.deletedProcIds);
   merged.processes = _mergeProcessesArr(local.processes, cp.processes);
@@ -18539,6 +18541,11 @@ async function _fetchFurnitureFromCloud() {
     const snap = await _db.collection('vb_projects').doc(proj.cloudId).get();
     if (!snap.exists) return;
     const cloudFurniture = snap.data()?.projectData?.furnitureItems || [];
+    const cloudCats = snap.data()?.projectData?.furnCats;
+    if (cloudCats) {
+      const mc = _mergeFurnCats(proj.furnCats, cloudCats);
+      if (JSON.stringify(mc) !== JSON.stringify(proj.furnCats || [])) { proj.furnCats = mc; _persistLocal(); renderFurnitureTab(); }
+    }
     const localFurniture = proj.furnitureItems || [];
     const cloudIds = new Set(cloudFurniture.map(it => it.id));
     // 로컬 전용(미업로드) 새 항목은 맨 앞에 유지
@@ -18718,6 +18725,7 @@ function _syncProjToCloud(proj) {
     // 구현돼 있어서 필드 하나가 통째로 누락되는 사고가 반복됐음)
     projData.contentLinks = _mergeListById(proj.contentLinks, cloudData.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
     projData.furnitureItems = _mergeListById(proj.furnitureItems, cloudData.furnitureItems, { newFirst: true, type: 'furnitureItem' });
+    if (proj.furnCats || cloudData.furnCats) projData.furnCats = _mergeFurnCats(proj.furnCats, cloudData.furnCats);
     projData.deletedProcIds = proj.deletedProcIds = _mergeDelIds(proj.deletedProcIds, cloudData.deletedProcIds);
     projData.processes = _mergeProcessesArr(proj.processes, cloudData.processes);
     projData.materialItems = _mergeListById(proj.materialItems, cloudData.materialItems, { newFirst: true, type: 'materialItem' });
@@ -18917,11 +18925,14 @@ async function _syncFurnitureToCloud(proj) {
   if (!ok || !_db) return;
   try {
     // 동시 입력 대응: 트랜잭션 — 그 사이 다른 사람이 제품을 저장했으면 최신 목록으로 다시 병합해서 씀
-    let merged;
+    let merged, cats;
     await _txMergeUpdate(proj.cloudId, cloud => {
       merged = _mergeListById(proj.furnitureItems, cloud.furnitureItems, { newFirst: true, type: 'furnitureItem' });
-      return { 'projectData.furnitureItems': merged.map(_stripFurniDataImgs) }; // base64 이미지는 저장 안 함 (1MB 제한)
+      cats = proj.furnCats || cloud.furnCats ? _mergeFurnCats(proj.furnCats, cloud.furnCats) : null;
+      return { 'projectData.furnitureItems': merged.map(_stripFurniDataImgs), // base64 이미지는 저장 안 함 (1MB 제한)
+        ...(cats ? { 'projectData.furnCats': cats } : {}) };
     });
+    if (cats) proj.furnCats = _mergeFurnCats(proj.furnCats, cats);
     proj.furnitureItems = _mergeListById(proj.furnitureItems, merged, { newFirst: true, type: 'furnitureItem' });
     _persistLocal();
     console.log('[furnitureSync] ✅', merged.length, 'items');
@@ -19161,6 +19172,7 @@ function _applyRemoteDoc(cloudId, data, keepLocal) {
     const localSpec = proj.specData;
     const localFpv = proj.fpVersions, localFpCur = proj.fpCurrent; // 도면 버전 보존
     const localDocs = proj.docFiles; // 자료 보존
+    const localFurnCats = proj.furnCats; // 직접 만든 제품 카테고리 보존
     const localShareIds = proj.furnShareIds; // 제품 공유 링크 id 보존
     // 평면도 구역별 사진 보존 — 아래 Object.assign(remote)가 먼저 덮어쓴 뒤 _prMerge(proj, remote)를
     // 하면 사실상 remote∪remote라, 아직 클라우드에 못 올린 로컬 사진 추가/삭제(deleted 표시)가 유실됨
@@ -19232,6 +19244,7 @@ function _applyRemoteDoc(cloudId, data, keepLocal) {
     proj.styleRooms = _mergeStyleRoomsArr(localStyleRooms, remote.styleRooms, proj.styleRoomDels);
     proj.contentLinks = _mergeListById(localContentLinks, remote.contentLinks, { sortByTsDesc: true, type: 'contentLink', orderTsOf: _contentLinkOrderTs });
     proj.furnitureItems = _mergeListById(localFurnitureItems, remote.furnitureItems, { newFirst: true, type: 'furnitureItem' });
+    if (localFurnCats || remote.furnCats) proj.furnCats = _mergeFurnCats(localFurnCats, remote.furnCats);
     proj.deletedProcIds = _mergeDelIds(localDelProcIds, remote.deletedProcIds);
     proj.processes = _mergeProcessesArr(localProcesses, remote.processes);
     proj.materialItems = _mergeListById(localMaterialItems, remote.materialItems, { newFirst: true, type: 'materialItem' });
@@ -21576,6 +21589,65 @@ const FURNITURE_CATEGORIES = ['소파', '라운지체어', '침대/매트리스'
 // ===== 스펙북(자재 스펙) =====
 const MATERIAL_CATEGORIES = ['내부마감재', '위생기구', '실내조명', '전기설비', '몰딩', '하드웨어세트'];
 
+// 사용자가 직접 만든 카테고리: proj.furnCats = [{ id, name, createdAt, updatedAt, deleted }]
+// id를 이름에서 만들어, 두 사람이 같은 이름을 동시에 추가해도 하나로 병합됨. 삭제는 soft-delete
+// 이름은 onclick 속성에도 들어가므로 따옴표·꺾쇠 등은 빼고 저장/표시 (다른 기기에서 온 값도 동일하게 거름)
+const _furnCatName = v => String(v || '').replace(/['"<>&`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20).trim();
+const _mergeFurnCats = (a, b) => _mergeListById(a, b, { type: 'furnCat' });
+function _customFurnCats() {
+  return (getProject()?.furnCats || []).filter(c => c && !c.deleted).map(c => _furnCatName(c.name)).filter(Boolean);
+}
+// 기본 카테고리 + 직접 만든 카테고리 + 제품에 이미 쓰인 카테고리 ('기타'는 항상 맨 뒤)
+function _allFurnCats() {
+  const used = _getFurnitureItems().map(it => it.category).filter(Boolean);
+  return [...new Set([...FURNITURE_CATEGORIES, ..._customFurnCats(), ...used])].filter(c => c !== '기타').concat('기타');
+}
+function _furnCatOptions(selected) {
+  return _allFurnCats().map(c => `<option${c === selected ? ' selected' : ''}>${esc(c)}</option>`).join('') + '<option value="__new__">＋ 새 카테고리 만들기</option>';
+}
+function _saveFurnCats(proj) {
+  save();
+  try { if (proj.cloudId) _syncFurnitureToCloud(proj); } catch (e) {}
+}
+// 이름을 입력받아 카테고리를 만들고 이름을 돌려줌 (취소하면 null, 이미 있으면 그 카테고리)
+function _promptFurnCat() {
+  const proj = getProject(); if (!proj || !canEdit()) return null;
+  const raw = prompt('새 카테고리 이름을 입력하세요 (20자 이내)'); if (raw === null) return null;
+  const name = _furnCatName(raw);
+  if (!name) { showToastMessage('카테고리 이름을 입력해주세요'); return null; }
+  const same = _allFurnCats().find(c => c.toLowerCase() === name.toLowerCase());
+  if (same) { showToastMessage(`'${esc(same)}' 카테고리가 이미 있어요`); return same; }
+  if (!Array.isArray(proj.furnCats)) proj.furnCats = [];
+  const id = 'fc_' + name.toLowerCase(), now = Date.now(), old = proj.furnCats.find(c => c.id === id);
+  if (old) Object.assign(old, { name, deleted: false, updatedAt: now });
+  else proj.furnCats.push({ id, name, createdAt: now, updatedAt: now });
+  _saveFurnCats(proj);
+  showToastMessage(_ti('check') + `'${name}' 카테고리를 만들었어요`);
+  return name;
+}
+function _addFurnitureCategory() {
+  const name = _promptFurnCat(); if (name) _openFurnitureCategoryDetail(name);
+}
+// 제품이 없는, 직접 만든 카테고리만 삭제 가능
+function _deleteFurnitureCategory() {
+  const proj = getProject(), cat = _furnitureCategoryView; if (!proj || !cat || !canEdit()) return;
+  if (_getFurnitureItems().some(it => (it.category || '기타') === cat)) { showToastMessage('제품이 있는 카테고리는 삭제할 수 없어요'); return; }
+  if (!confirm(`'${cat}' 카테고리를 삭제할까요?`)) return;
+  (proj.furnCats || []).forEach(c => { if (_furnCatName(c.name) === cat) { c.deleted = true; c.updatedAt = Date.now(); } });
+  _saveFurnCats(proj); _closeFurnitureCategoryDetail();
+  showToastMessage(_ti('check') + '카테고리를 삭제했어요');
+}
+// 제품 추가·수정 창의 카테고리 선택
+function _onFiCategory(sel) {
+  if (sel.value === '__new__') { const c = _promptFurnCat() || sel.dataset.prev || FURNITURE_CATEGORIES[0]; sel.innerHTML = _furnCatOptions(c); sel.value = c; }
+  sel.dataset.prev = sel.value;
+}
+// 제품 상세의 카테고리 선택
+function _fdCategory(v) {
+  if (v === '__new__') v = _promptFurnCat();
+  if (v) _fdSet('category', v); else _fdRender();
+}
+
 function _getFurnitureItems() {
   const proj = getProject();
   if (!proj) return [];
@@ -21619,6 +21691,8 @@ function _renderFurnitureCategoryGrid() {
     catMap[cat].push(it);
   });
 
+  // 직접 만든 카테고리는 제품이 없어도 목록 끝에 보여줌
+  _customFurnCats().forEach(c => { if (!catMap[c]) catMap[c] = []; });
   const cats = Object.keys(catMap);
 
   const catCardHtml = (cat) => {
@@ -21672,6 +21746,7 @@ function _renderFurnitureCategoryGrid() {
       ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">아직 등록된 제품이 없습니다</div>`
       : `<div class="fcat-list">${cats.map(c => catCardHtml(c)).join('')}</div>`
     }
+    ${canEdit() ? `<button class="fcat-add" onclick="_addFurnitureCategory()">＋ 카테고리 추가</button>` : ''}
   `;
 }
 
@@ -21739,7 +21814,7 @@ function _renderFurnitureCategoryDetail(cat) {
   };
 
   el.innerHTML = items.length === 0
-    ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">이 카테고리에 제품이 없습니다</div>`
+    ? `<div style="text-align:center;padding:60px 20px;font-size:14px;color:#aaa;">이 카테고리에 제품이 없습니다${canEdit() ? `<br><button class="fcat-add" style="max-width:240px;margin:16px auto 0;" onclick="_openAddFurnitureItemForCurrentCategory()">＋ 제품 추가</button>${_customFurnCats().includes(cat) ? `<button onclick="_deleteFurnitureCategory()" style="margin-top:14px;padding:8px 12px;border:none;background:none;font:inherit;color:#e5484d;cursor:pointer;">카테고리 삭제</button>` : ''}` : ''}</div>`
     // 선택(구매예정 = 예산 포함) 제품을 맨 위로, 그 안에선 기존 순서 유지
     : `<div style="display:flex;flex-direction:column;gap:10px;">${[...items].sort((a, b) => (_getFurnitureStatus(b) === '구매예정') - (_getFurnitureStatus(a) === '구매예정')).map(it => rowHtml(it)).join('')}</div>`;
 }
@@ -22598,7 +22673,7 @@ function _fdRender() {
   const quick = edit ? `<div class="fd-quick">
       <div class="fd-q"><span>수량</span><div class="fd-step"><button onclick="_fdSet('qty', ${Math.max(1, qty - 1)})" ${qty <= 1 ? 'disabled' : ''}>−</button><b>${qty}</b><button onclick="_fdSet('qty', ${qty + 1})">＋</button></div></div>
       <div class="fd-q"><span>가격 (1개)</span><div class="fd-won"><input type="text" inputmode="numeric" value="${price ? price.toLocaleString() : ''}" placeholder="0" oninput="this.value=this.value.replace(/[^0-9]/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')" onchange="_fdSet('price', parseInt(this.value.replace(/,/g,''))||0)"><em>원</em></div></div>
-      <div class="fd-q"><span>카테고리</span><select onchange="_fdSet('category', this.value)">${FURNITURE_CATEGORIES.map(c => `<option${c === (it.category || '기타') ? ' selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="fd-q"><span>카테고리</span><select onchange="_fdCategory(this.value)">${_furnCatOptions(it.category || '기타')}</select></div>
     </div>` : '';
   _fdPage(`<div class="fd-hd"><button onclick="_fdClose()" aria-label="뒤로"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button><b>${esc(it.category || '제품')}</b>${edit ? `<button onclick="_fdDelete()" aria-label="삭제"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="#e5484d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg></button>` : '<span style="width:44px"></span>'}</div>
     <div class="fd-scroll"><div class="fd-body">
@@ -22829,7 +22904,7 @@ function _openAddFurnitureItemForCurrentCategory() {
   _openFurnitureDlg(null);
   if (_furnitureCategoryView) {
     const sel = document.getElementById('fi-category');
-    if (sel) sel.value = _furnitureCategoryView;
+    if (sel) sel.value = sel.dataset.prev = _furnitureCategoryView;
   }
 }
 
@@ -22838,7 +22913,7 @@ function _openFurnitureDlg(it) {
   const dlg = document.getElementById('dlg-furniture');
   // 카테고리 옵션 동적 생성
   const sel = dlg.querySelector('#fi-category');
-  sel.innerHTML = FURNITURE_CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('');
+  sel.innerHTML = _furnCatOptions();
   dlg.querySelector('#fi-name').value = it?.name || '';
   dlg.querySelector('#fi-brand').value = it?.brand || '';
   // 새 제품은 기본값을 '미선택'으로 — 예산(구매예정 총액)에 자동 포함되지 않도록
@@ -22850,7 +22925,7 @@ function _openFurnitureDlg(it) {
   dlg.querySelector('#fi-url').value = it?.url || '';
   dlg.querySelector('#fi-note').value = it?.note || '';
   dlg.querySelector('#fi-image').value = it?.imageUrl || '';
-  dlg.querySelector('#fi-category').value = it?.category || FURNITURE_CATEGORIES[0];
+  sel.value = sel.dataset.prev = it?.category || (it ? '기타' : FURNITURE_CATEGORIES[0]);
   dlg.querySelector('#fi-title').textContent = isEdit ? '제품 수정' : '제품 추가';
   dlg.dataset.editId = it?.id || '';
   dlg.style.display = 'flex';
