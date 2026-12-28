@@ -7530,6 +7530,10 @@ function _notifInjectCss() {
 #notif-panel .np-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 12px calc(24px + env(safe-area-inset-bottom));max-width:640px;width:100%;margin:0 auto;box-sizing:border-box;}
 #notif-panel .np-item{display:flex;gap:12px;background:#fff;border-radius:12px;padding:14px;margin-bottom:8px;cursor:pointer;align-items:flex-start;}
 #notif-panel .np-item.unread{box-shadow:inset 3px 0 0 #e8731a;}
+#notif-panel .np-tabs{display:flex;gap:8px;margin-bottom:12px;}
+#notif-panel .np-tabs button{height:38px;padding:0 16px;border-radius:19px;border:1px solid #e5e8eb;background:#fff;color:#4e5968;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;}
+#notif-panel .np-tabs button.on{background:#111;border-color:#111;color:#fff;}
+#notif-panel .np-pic{width:64px;height:64px;border-radius:10px;object-fit:cover;background:#f2f3f5;flex-shrink:0;}
 #notif-panel .np-ic{width:36px;height:36px;border-radius:50%;background:#f4f4f4;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;}
 #notif-panel .np-t{font-size:14px;color:#111;line-height:1.45;}
 #notif-panel .np-m{font-size:12px;color:#999;margin-top:4px;}
@@ -7577,13 +7581,35 @@ function _renderNotifPanel() {
       </div>`;
     return;
   }
-  const items = _notifItems;
+  const items = _notifItems, likesOn = _notifView === 'likes', liked = _likedProducts();
   p.innerHTML = `<div class="np-hd"><button class="back-btn" onclick="closeNotifPanel()" aria-label="뒤로"><svg class="icon" width="22" height="22" style="stroke-width:2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-chevron-left"/></svg></button><b>알림</b>
-      ${items.some(x => !x.read) ? '<button onclick="_notifMarkAllRead()">모두 읽음</button>' : ''}<button onclick="_notifView=\'settings\';_renderNotifPanel()">설정</button></div>
-    <div class="np-body">${pushBanner}
-      ${items.length ? items.map(n => `<div class="np-item${n.read ? '' : ' unread'}" onclick="_notifOpen('${n.id}')"><div class="np-ic">${(NOTIF_TYPES[n.type] || {}).icon || '🔔'}</div><div style="flex:1;min-width:0;"><div class="np-t">${esc(n.body || n.title)}</div><div class="np-m">${esc(n.projectName || '')} · ${_notifTimeAgo(n.createdAt)}</div></div></div>`).join('')
+      ${!likesOn && items.some(x => !x.read) ? '<button onclick="_notifMarkAllRead()">모두 읽음</button>' : ''}<button onclick="_notifView=\'settings\';_renderNotifPanel()">설정</button></div>
+    <div class="np-body">${likesOn ? '' : pushBanner}
+      <div class="np-tabs" role="tablist"><button role="tab" aria-selected="${!likesOn}" class="${likesOn ? '' : 'on'}" onclick="_notifView='list';_renderNotifPanel()">알림</button><button role="tab" aria-selected="${likesOn}" class="${likesOn ? 'on' : ''}" onclick="_notifView='likes';_renderNotifPanel()">좋아요한 제품${liked.length ? ' ' + liked.length : ''}</button></div>
+      ${likesOn ? _likedProductsHtml(liked) : items.length ? items.map(n => `<div class="np-item${n.read ? '' : ' unread'}" onclick="_notifOpen('${n.id}')"><div class="np-ic">${(NOTIF_TYPES[n.type] || {}).icon || '🔔'}</div><div style="flex:1;min-width:0;"><div class="np-t">${esc(n.body || n.title)}</div><div class="np-m">${esc(n.projectName || '')} · ${_notifTimeAgo(n.createdAt)}</div></div></div>`).join('')
       : '<div style="text-align:center;color:#999;font-size:14px;padding:60px 0;">아직 알림이 없어요</div>'}
     </div>`;
+}
+// 좋아요한 제품 목록 — 알림 문서가 아니라 제품 데이터의 likes로 그려서, 알림 생성 전 좋아요·내 좋아요도 보이고 취소하면 바로 빠진다
+function _likedProducts() {
+  const at = it => Math.max(...Object.values(it.likes || {}).filter(t => t > 0));
+  return (getProject()?.furnitureItems || []).filter(it => it && !it.deleted && _likers(it).length)
+    .map(it => ({ it, at: at(it) })).sort((a, b) => b.at - a.at);
+}
+function _likedProductsHtml(list) {
+  if (!list.length) return '<div style="text-align:center;color:#999;font-size:14px;padding:60px 0;">아직 좋아요한 제품이 없어요</div>';
+  return list.map(({ it, at }) => {
+    const img = _fdImgs(it)[0], price = (it.price || 0) * (it.qty || 1);
+    return `<div class="np-item" role="button" tabindex="0" onclick="_openFromLikes('${it.id}')" onkeydown="if(event.key==='Enter')this.click()">
+      ${img ? `<img class="np-pic" src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : '<div class="np-pic"></div>'}
+      <div style="flex:1;min-width:0;"><div class="np-t" style="font-weight:600;">${esc(it.name || '제품')}</div>${price ? `<div class="np-t">${price.toLocaleString()}원</div>` : ''}
+      <div class="np-m"><span style="color:#e0245e;">♥</span> ${esc(_likerNames(it).join(', '))} · ${_notifTimeAgo({ toMillis: () => at })}</div></div></div>`;
+  }).join('');
+}
+function _openFromLikes(id) {
+  closeNotifPanel(); goTo('main');
+  const btn = document.getElementById('tab-btn-furniture'); if (btn) switchMainTab('furniture', btn);
+  openFurnitureDetail(id);
 }
 async function _notifMarkRead(ids) {
   if (!ids.length || !_db) return;
@@ -22637,9 +22663,12 @@ function _likeBtnHtml(it) {
   const who = _likers(it), on = !!_likeMe() && who.includes(_likeMe());
   return `<button class="fi-like${on ? ' on' : ''}" onclick="event.stopPropagation();_toggleProductLike('${it.id}')" aria-label="좋아요" aria-pressed="${on}"><svg width="20" height="20" viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>${who.length || ''}</button>`;
 }
-function _likersText(it) {
+function _likerNames(it) {
   const proj = getProject(), members = [proj?.owner, ...(proj?.collaborators || [])];
-  const names = _likers(it).map(e => e === _likeMe() ? '나' : (members.find(m => String(m?.email || '').toLowerCase() === e)?.name || e.split('@')[0]));
+  return _likers(it).map(e => e === _likeMe() ? '나' : (members.find(m => String(m?.email || '').toLowerCase() === e)?.name || e.split('@')[0]));
+}
+function _likersText(it) {
+  const names = _likerNames(it);
   return names.length ? `좋아요 · ${names.join(', ')}` : '';
 }
 function _toggleProductLike(id) {
@@ -22656,6 +22685,7 @@ function _toggleProductLike(id) {
   if (on && prev === undefined) _notifProductLiked(proj, it); // 취소했다 다시 눌러도 알림은 처음 한 번만
 }
 function _fdRefreshLike() {
+  if (_notifView === 'likes' && document.getElementById('notif-panel')?.style.display === 'flex') _renderNotifPanel();
   const b = document.getElementById('fd-like'), it = b && _fdItem(); if (!it) return;
   b.innerHTML = _likeBtnHtml(it);
   document.getElementById('fd-likers').textContent = _likersText(it);
