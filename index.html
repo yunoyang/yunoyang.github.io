@@ -7067,6 +7067,8 @@ let pendingAction = null;
 let calMonth = { year: new Date().getFullYear(), month: new Date().getMonth() };
 
 function getProject() { return state.projects.find(p => p.id === state.currentProjectId); }
+// 업로드 등 await 뒤에는 새로고침 병합이 state.projects의 객체를 새로 만들었을 수 있음 — 잡아둔 proj 대신 현재 객체를 찾는다
+function _liveProj(proj) { return (proj && state.projects.find(p => p.id === proj.id || (proj.cloudId && p.cloudId === proj.cloudId))) || proj; }
 
 // ===== EXPERT ROLE =====
 function isExpert() {
@@ -8570,14 +8572,17 @@ async function _migrateFloorplansToCloud() {
         const ref = _fbStorage.ref(path);
         await ref.put(_dataUrlToBlob(src), { contentType: 'image/jpeg' });
         const url = await ref.getDownloadURL();
-        imgs[i] = url;
-        if (i === 0) proj.floorplanImage = url;
+        // 업로드하는 동안 지우거나 바꾼 도면은 건드리지 않음 — 예전엔 업로드 전 배열로 통째로 덮어써 삭제·교체가 되돌아갔음
+        const lp = _liveProj(proj);
+        if (!Array.isArray(lp.floorplanImages)) lp.floorplanImages = [...imgs];
+        if (lp.floorplanImages[i] !== src) continue;
+        lp.floorplanImages[i] = url;
+        if (i === 0) lp.floorplanImage = url;
         changed = true;
       } catch(e) { console.warn('fp migrate failed idx', i, e); }
     }
     if (changed) {
-      proj.floorplanImages = imgs;
-      try { localStorage.setItem(`vb_fpi_${proj.id}`, JSON.stringify(imgs)); } catch(_) {}
+      try { localStorage.setItem(`vb_fpi_${proj.id}`, JSON.stringify(_liveProj(proj).floorplanImages)); } catch(_) {}
       didUpdate = true;
     }
   }
@@ -13532,7 +13537,11 @@ function _setProcCompleted(procId, completed) {
 function _refreshProcDetailIfOpen() {
   if (!_currentProcDetailId) return;
   const scr = document.getElementById('screen-proc-detail');
-  if (scr && scr.style.pointerEvents === 'all') _renderProcDetailContent(_currentProcDetailId);
+  if (!scr || scr.style.pointerEvents !== 'all') return;
+  _renderProcDetailContent(_currentProcDetailId);
+  // 체크리스트 탭은 위에서 그리지 않아, 열어 둔 동안 다른 사람의 체크·메모·사진이 보이지 않았음 (메모 입력 중이면 건너뜀)
+  const chk = document.getElementById('ptab-check');
+  if (chk && chk.style.display !== 'none' && !chk.querySelector('textarea')) _renderProcChecklist(_currentProcDetailId);
 }
 function _openProcDetailDeleteMenu() {
   if (!_currentProcDetailId) return;
@@ -13583,18 +13592,16 @@ function _renderProcChecklist(procId) {
     const lookupKey = proc.type || proc.name || '';
     const def = _getDefaultChecklist(lookupKey);
     if (def) {
-      let _reasonAdded = false;
       const defItemByText = new Map();
       def.forEach(sec => sec.items.forEach(it => defItemByText.set(sec.section + '||' + it.text, it)));
       proc.checklist.forEach(sec => {
         sec.items.forEach(it => {
           if (!it.reason) {
             const match = defItemByText.get(sec.section + '||' + it.text);
-            if (match?.reason) { it.reason = match.reason; _reasonAdded = true; }
+            if (match?.reason) it.reason = match.reason; // 표시용이라 저장하지 않음 (다음 수정 때 함께 저장) — 병합에서 매번 빠져 열 때마다 다시 저장했음
           }
         });
       });
-      if (_reasonAdded) save();
     }
   }
 
@@ -13741,7 +13748,9 @@ function _mergeOneProcess(localProc, cloudProc) {
   const winner = localTs > cloudTs ? localProc : cloudProc;
   const out = { ...winner, records: _mergeProcessRecords(localProc.records, cloudProc.records) };
   // 체크리스트 사진도 동일 (시각이 같으면 내용은 같고 base64만 빠져 있음)
-  if (localTs === cloudTs && (localProc.checklist || []).some(sec => (sec.items || []).some(it => _hasDataImg(it.images)))) out.checklist = localProc.checklist;
+  // 기본 체크리스트는 updatedAt을 올리지 않고 채우므로, 클라우드에 체크리스트가 없으면 로컬 것을 유지 — 안 그러면 처음 연
+  // 체크리스트가 첫 sync 직후 지워져, 편집자·뷰어가 이어서 남긴 메모·사진이 저장할 항목을 못 찾고 사라졌음
+  if (localTs === cloudTs && localProc.checklist?.length && (!cloudProc.checklist?.length || localProc.checklist.some(sec => (sec.items || []).some(it => _hasDataImg(it.images))))) out.checklist = localProc.checklist;
   return out;
 }
 // Storage 업로드 실패 시 로컬 base64로 폴백된 이미지는 Firestore에 저장하지 않음
@@ -22402,9 +22411,9 @@ function _onSitePhotoFile(input, key) {
   const files = Array.from(input.files || []);
   if (!files.length) return;
   (async () => {
-    const proj = getProject();
-    const proc = proj?.processes.find(p => !p.deleted && (p.type || p.name) === key);
-    if (!proc) { showToastMessage('⚠️ 해당 공정을 찾을 수 없어요'); input.value = ''; return; }
+    const proj0 = getProject();
+    const proc0 = proj0?.processes.find(p => !p.deleted && (p.type || p.name) === key);
+    if (!proc0) { showToastMessage('⚠️ 해당 공정을 찾을 수 없어요'); input.value = ''; return; }
     if (state.loggedIn) { await _initFirebase(); await _waitForFirebaseUser(4000); }
     const uploaded = [];
     for (const file of files) {
@@ -22415,7 +22424,7 @@ function _onSitePhotoFile(input, key) {
         const fbUser = (typeof firebase !== 'undefined') ? firebase.auth().currentUser : null;
         if (fbUser && typeof _fbStorage !== 'undefined' && _fbStorage) {
           try {
-            const projId = (proj?.cloudId || proj?.id || 'local').replace(/[^a-zA-Z0-9_-]/g, '_');
+            const projId = (proj0?.cloudId || proj0?.id || 'local').replace(/[^a-zA-Z0-9_-]/g, '_');
             const ref = _fbStorage.ref(`styleImages/${projId}/prec_${Date.now()}_${Math.random().toString(36).slice(2,5)}.jpg`);
             await ref.put(_dataUrlToBlob(compressed), { contentType: 'image/jpeg' });
             finalSrc = await ref.getDownloadURL();
@@ -22430,6 +22439,10 @@ function _onSitePhotoFile(input, key) {
       } catch(e) { console.warn('site photo processing failed:', e); }
     }
     if (uploaded.length) {
+      // 업로드하는 동안 실시간 병합이 공정 객체를 새로 만들면, 잡아둔 proc에 넣은 사진은 어디에도 저장되지 않고 사라졌음 → 다시 찾음
+      const proj = _liveProj(proj0);
+      const proc = (proj.processes || []).find(p => p.id === proc0.id && !p.deleted) || (proj.processes || []).find(p => !p.deleted && (p.type || p.name) === key);
+      if (!proc) { showToastMessage('⚠️ 업로드하는 동안 공정이 삭제돼 사진을 추가하지 못했어요'); return; }
       if (!proc.records) proc.records = [];
       proc.records.push({
         id: 'prec_' + Date.now() + Math.random().toString(36).slice(2,5),
@@ -22627,7 +22640,7 @@ function _fdToggleBought() {
 async function _fdAddImgs(input, order) {
   const it = _fdItem(), files = [...input.files]; input.value = ''; if (!it || !files.length) return;
   if (!state.loggedIn) { requireAccount(() => {}, '사진을 저장하려면 로그인이 필요해요'); return; }
-  const proj = getProject();
+  const proj = getProject(), urls = [];
   showToastMessage(`사진 ${files.length}장 올리는 중…`, 6000);
   const ok = await _initFirebase();
   // 모바일은 auth 세션 복원이 늦어 업로드가 storage/unauthorized로 실패할 수 있음 — 다른 사진 업로드 경로와 동일하게 대기
@@ -22643,11 +22656,19 @@ async function _fdAddImgs(input, order) {
         const snap = await _fbStorage.ref(`styleImages/${proj.cloudId || proj.id}/furni_${it.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`).put(_dataUrlToBlob(dataUrl), { contentType: 'image/jpeg' });
         url = await snap.ref.getDownloadURL();
       }
-      if (order) it.orderImgs = [...(it.orderImgs || []), url];
-      else if (!it.imageUrl) it.imageUrl = url; else it.images = [...(it.images || []), url];
+      urls.push(url);
     } catch (e) { console.error('[furni img]', e); showToastMessage('사진 올리기 실패: ' + (e.code || e.message)); }
   }
-  _fdSave(it); _fdRender();
+  if (!urls.length) return;
+  // 업로드하는 동안 협업자가 이 제품을 수정하면 병합이 객체를 바꿔, 잡아둔 it에 넣은 사진이 사라졌음 → 업로드 뒤 다시 찾아 추가
+  const lp = _liveProj(proj), cur = (lp.furnitureItems || []).find(x => x.id === it.id) || it;
+  urls.forEach(url => {
+    if (order) cur.orderImgs = [...(cur.orderImgs || []), url];
+    else if (!cur.imageUrl) cur.imageUrl = url; else cur.images = [...(cur.images || []), url];
+  });
+  cur.updatedAt = Date.now(); save();
+  if (lp.cloudId) _syncFurnitureToCloud(lp);
+  _fdRender();
   showToastMessage(localOnly ? '⚠️ 저장소 연결 실패로 사진이 이 기기에만 저장됐어요 — 다시 시도해주세요' : _ti('check') + '사진을 추가했어요');
 }
 function _fdDelOrderImg(k) {
